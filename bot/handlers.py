@@ -286,6 +286,7 @@ def build_welcome_rich_blocks(
         "type": "table",
         "is_bordered": True,
         "is_striped": True,
+        "is_compact": True,
         "cells": [
             [
                 _cell("🏷️ Username"),
@@ -314,7 +315,7 @@ def build_welcome_rich_blocks(
     })
 
     blocks.append({
-        "type": "paragraph",
+        "type": "footer",
         "text": "Tap any value to copy it."
     })
 
@@ -335,7 +336,7 @@ def build_welcome_rich_blocks(
     })
 
     blocks.append({
-        "type": "paragraph",
+        "type": "footer",
         "text": "🚀 Pick an option below to get started"
     })
 
