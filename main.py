@@ -202,22 +202,31 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized successfully.")
 
-    # Auto-bootstrap Qamify Reseller API if QAMIFY_API_KEY env var is configured
-    if QAMIFY_API_KEY:
-        try:
-            from database import get_qamify_provider, upsert_qamify_provider, sync_provider_catalog
+    # Auto-bootstrap Qamify Reseller API if QAMIFY_API_KEY env var is configured (or connected with 0 products)
+    try:
+        from database import (
+            get_qamify_provider,
+            upsert_qamify_provider,
+            sync_provider_catalog,
+            provider_needs_initial_import
+        )
+        if QAMIFY_API_KEY:
+            q_id = await upsert_qamify_provider(
+                api_key=QAMIFY_API_KEY,
+                api_url=QAMIFY_API_URL,
+                markup_percent=QAMIFY_MARKUP_PERCENT,
+                auto_sync=1
+            )
+            needs_imp = await provider_needs_initial_import(q_id)
+            sync_res = await sync_provider_catalog(q_id, import_new=needs_imp)
+            logger.info(f"Qamify startup sync (import_new={needs_imp}): {sync_res}")
+        else:
             existing_q = await get_qamify_provider()
-            if not existing_q or existing_q.get("api_key") != QAMIFY_API_KEY:
-                q_id = await upsert_qamify_provider(
-                    api_key=QAMIFY_API_KEY,
-                    api_url=QAMIFY_API_URL,
-                    markup_percent=QAMIFY_MARKUP_PERCENT,
-                    auto_sync=1
-                )
-                sync_res = await sync_provider_catalog(q_id, import_new=True)
-                logger.info(f"Auto-bootstrapped Qamify Reseller API: {sync_res}")
-        except Exception as e:
-            logger.error(f"Qamify startup auto-bootstrap error: {e}")
+            if existing_q and await provider_needs_initial_import(existing_q["id"]):
+                sync_res = await sync_provider_catalog(existing_q["id"], import_new=True)
+                logger.info(f"Qamify initial auto-import on startup: {sync_res}")
+    except Exception as e:
+        logger.error(f"Qamify startup auto-bootstrap error: {e}")
     
     # Start store bot, admin bot, and live stock sync loop
     await start_bot_service()

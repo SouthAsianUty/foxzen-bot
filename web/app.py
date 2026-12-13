@@ -728,12 +728,14 @@ async def create_provider_action(
     api_secret: str = Form(""),
     admin: str = Depends(get_current_admin)
 ):
-    await add_provider(
+    new_pid = await add_provider(
         name=name.strip(),
         api_url=api_url.strip(),
         api_key=api_key.strip(),
         api_secret=api_secret.strip()
     )
+    if "qamify.co" in api_url.lower():
+        await sync_provider_catalog(new_pid, import_new=True)
     return RedirectResponse(url="/providers?alert=Supplier+API+connected+successfully!", status_code=status.HTTP_303_SEE_OTHER)
 
 @web_app.post("/providers/{provider_id}/edit")

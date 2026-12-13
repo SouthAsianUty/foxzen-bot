@@ -469,8 +469,18 @@ async def handle_start(message: Message, state: FSMContext):
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 async def render_all_products_view(page: int = 0):
-    """Shows ONLY live in-stock products directly (out-of-stock items automatically hidden)."""
+    """Shows ONLY live in-stock products directly on 1 page (out-of-stock auto-hidden).
+    Auto-heals by syncing Qamify/active providers on-demand if catalog hasn't imported yet.
+    """
     products = await get_products(active_only=True, in_stock_only=True)
+    if not products:
+        try:
+            from database import sync_all_active_providers_stock
+            await sync_all_active_providers_stock()
+            products = await get_products(active_only=True, in_stock_only=True)
+        except Exception as e:
+            logger.warning(f"On-demand shop sync failed: {e}")
+
     if not products:
         return (
             "🛍️ <b>Foxzen Digital Shop</b>\n\n"

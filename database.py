@@ -639,13 +639,33 @@ async def sync_provider_catalog(
         "markup_fixed": eff_markup_fix
     }
 
+async def provider_needs_initial_import(provider_id: int) -> bool:
+    """Returns True if provider has 0 linked products AND 0 excluded products (never imported yet)."""
+    async with get_db() as db:
+        c1 = await db.execute(
+            "SELECT COUNT(*) FROM products WHERE fulfillment_type = 'API' AND provider_id = ?",
+            (provider_id,)
+        )
+        prod_count = int((await c1.fetchone())[0])
+        if prod_count > 0:
+            return False
+        c2 = await db.execute(
+            "SELECT COUNT(*) FROM excluded_provider_products WHERE provider_id = ?",
+            (provider_id,)
+        )
+        ex_count = int((await c2.fetchone())[0])
+        return ex_count == 0
+
 async def sync_all_active_providers_stock():
-    """Background worker helper: syncs live stock & balances for all active auto-sync providers."""
+    """Background worker helper: syncs live stock & balances for all active auto-sync providers.
+    Automatically performs initial bulk import if a connected provider has 0 products & 0 exclusions.
+    """
     providers = await get_providers(active_only=True)
     results = []
     for prv in providers:
         if int(prv.get("auto_sync") if prv.get("auto_sync") is not None else 1) == 1:
-            res = await sync_provider_catalog(prv["id"], import_new=False)
+            needs_import = await provider_needs_initial_import(prv["id"])
+            res = await sync_provider_catalog(prv["id"], import_new=needs_import)
             results.append(res)
     return results
 
