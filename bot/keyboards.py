@@ -210,7 +210,7 @@ def categories_keyboard(categories: list, has_uncategorized: bool = False):
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def products_keyboard(products: list, category_name: str = None, page: int = 0, per_page: int = 10, page_prefix: str = "shop_page_"):
-    """Qamify-style direct product catalog with pagination and quick category filter"""
+    """Qamify-style direct in-stock product catalog (no categories clutter, real live stock)"""
     buttons = []
     total = len(products)
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -221,12 +221,15 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
         in_stock = int(p.get("in_stock", 0))
         price = float(p.get("price", 0.0))
         is_api = p.get("fulfillment_type") == "API"
+        name_clean = str(p.get("name") or "").strip()
         if in_stock > 0:
-            stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"✅ {in_stock}"
-            label = f"🛍️ {p['name']} • ${price:.2f} ({stock_badge})"
+            stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
+            # Avoid double emoji if Qamify product already starts with an icon
+            prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
+            label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
             btn_style = "success"
         else:
-            label = f"❌ {p['name']} • ${price:.2f} (Out of Stock)"
+            label = f"❌ {name_clean} • ${price:.2f} (Out of Stock)"
             btn_style = "danger"
         buttons.append([
             InlineKeyboardButton(
@@ -246,27 +249,13 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
             nav_row.append(InlineKeyboardButton(text="Next ▶️", callback_data=f"{page_prefix}{page + 1}", style="primary"))
         buttons.append(nav_row)
 
-    # Category filter & navigation controls
-    if category_name:
-        buttons.append([
-            InlineKeyboardButton(text="🛍️ All Products", callback_data="nav_products", style="success"),
-            InlineKeyboardButton(text="📂 Categories", callback_data="nav_categories", style="primary")
-        ])
-        buttons.append([
-            InlineKeyboardButton(text="⬅️ Back", callback_data="nav_categories"),
-            InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
-        ])
-    else:
-        buttons.append([
-            InlineKeyboardButton(text="📂 Filter by Category", callback_data="nav_categories", style="primary")
-        ])
-        buttons.append([
-            InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="nav_home", style="danger")
-        ])
+    buttons.append([
+        InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="nav_home", style="danger")
+    ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def product_detail_keyboard(product: dict):
-    """Detailed product view keyboard with Buy Now leading to quantity selection"""
+    """Detailed product view keyboard with Buy Now leading to quantity selection (no categories)"""
     buttons = []
     p_id = product["id"]
     in_stock = product.get("in_stock", 0) > 0
@@ -302,10 +291,7 @@ def product_detail_keyboard(product: dict):
         ])
         
     buttons.append([
-        InlineKeyboardButton(text="🟡 📂 Categories Wise", callback_data="nav_categories", style="primary")
-    ])
-    buttons.append([
-        InlineKeyboardButton(text="🔴 ⬅️ Back", callback_data=back_target, style="danger"),
+        InlineKeyboardButton(text="🔴 ⬅️ Back to Shop", callback_data=back_target, style="danger"),
         InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)

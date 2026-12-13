@@ -55,9 +55,13 @@ async def notify_admin(message: str, reply_markup=None):
         logger.debug(f"Admin push alert via admin bot: {e}")
 
     from database import get_setting
-    admin_id = await get_setting("admin_telegram_id")
-    if admin_id and admin_id.strip():
-        try:
-            await send_user_notification(int(admin_id.strip()), message, reply_markup)
-        except Exception as e:
-            logger.error(f"Failed to notify admin on store bot: {e}")
+    from config import ADMIN_TELEGRAM_ID
+    admin_id = (await get_setting("admin_telegram_id")) or ADMIN_TELEGRAM_ID
+    if admin_id and str(admin_id).strip():
+        for part in str(admin_id).split(","):
+            clean_id = part.strip()
+            if clean_id.isdigit():
+                try:
+                    await send_user_notification(int(clean_id), message, reply_markup)
+                except Exception as e:
+                    logger.error(f"Failed to notify admin {clean_id} on store bot: {e}")

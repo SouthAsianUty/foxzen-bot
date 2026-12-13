@@ -124,17 +124,19 @@ def get_product_banner(product: dict):
 
 def format_qamify_product_caption(p: dict) -> str:
     in_stock = int(p.get("in_stock", 0))
-    stock_str = f"<code>{in_stock} available</code> (✅ In Stock)" if in_stock > 0 else "❌ <b>Out of Stock</b>"
+    is_api = p.get("fulfillment_type") == "API"
+    if in_stock > 0:
+        stock_str = "<code>Unlimited</code> (⚡ Instant)" if (is_api and in_stock >= 999) else f"<code>{in_stock} available</code> (✅ Live Stock)"
+    else:
+        stock_str = "❌ <b>Out of Stock</b>"
     warranty = p.get("delivery_instructions") or "Full Warranty Coverage & Instant Replacement"
     desc = (p.get("description") or "").strip()
-    cat_name = p.get("category_name") or "General"
     
     caption = (
         f"🏷️ <b>{html.escape(p['name'])}</b>\n"
-        f"📁 Category: <b>{html.escape(cat_name)}</b>\n"
         f"⚡ <b>Instant Auto-Delivery</b> (24/7 Delivery)\n\n"
         f"💰 <b>Price:</b> <code>${float(p['price']):.2f} USDT</code>\n"
-        f"📦 <b>Stock:</b> {stock_str}\n"
+        f"📦 <b>Live Stock:</b> {stock_str}\n"
         f"🛡️ <b>Warranty:</b> <code>{html.escape(warranty)}</code>\n"
         f"⏱️ <b>Delivery:</b> <code>Instant (~5-10 sec)</code>\n"
     )
@@ -467,19 +469,18 @@ async def handle_start(message: Message, state: FSMContext):
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 async def render_all_products_view(page: int = 0):
-    """Builds the Qamify-style instant Shop catalog showing all active products immediately."""
-    products = await get_products(active_only=True)
+    """Shows ONLY live in-stock products directly (out-of-stock items automatically hidden)."""
+    products = await get_products(active_only=True, in_stock_only=True)
     if not products:
         return (
             "🛍️ <b>Foxzen Digital Shop</b>\n\n"
-            "⚠️ No products are available right now. Please check back shortly!",
+            "⚠️ All products are currently out of stock. Live stock syncs automatically every minute — please check back shortly!",
             back_to_home_keyboard()
         )
-    in_stock_count = sum(1 for p in products if int(p.get("in_stock", 0)) > 0)
     text = (
         "🛍️ <b>Foxzen Digital Shop</b>\n"
-        f"⚡ <b>{in_stock_count}</b> of <b>{len(products)}</b> products in stock · <i>Instant Auto-Delivery</i>\n\n"
-        "👇 <i>Tap any product below to view details & buy instantly:</i>"
+        f"⚡ <b>{len(products)}</b> live products in stock · <i>Instant Auto-Delivery</i>\n\n"
+        "👇 <i>Tap any product below to view live stock & buy instantly:</i>"
     )
     return text, products_keyboard(products, page=page, page_prefix="shop_page_")
 
@@ -643,19 +644,8 @@ async def cb_noop_page(callback: CallbackQuery):
 
 @router.callback_query(F.data == "nav_categories")
 async def cb_categories(callback: CallbackQuery):
-    cats = await get_categories()
-    uncat_products = await get_products(category_id=0, active_only=True)
-    if not cats and not uncat_products:
-        products = await get_products(active_only=True)
-        await send_or_edit_message(callback.message, "🛒 <b>Available Products:</b>", reply_markup=products_keyboard(products))
-        await callback.answer()
-        return
-
-    text = (
-        "📂 <b>Product Categories</b>\n\n"
-        "Select a category below to view products with instant delivery:"
-    )
-    await send_or_edit_message(callback.message, text, reply_markup=categories_keyboard(cats, has_uncategorized=bool(uncat_products)))
+    text, kb = await render_all_products_view(page=0)
+    await send_or_edit_message(callback.message, text, reply_markup=kb)
     await callback.answer()
 
 @router.callback_query(F.data == "nav_wallet")
@@ -927,6 +917,11 @@ async def cb_product_detail(callback: CallbackQuery):
     p = await get_product(p_id)
     if not p:
         await callback.answer("Product not found!", show_alert=True)
+        return
+    if int(p.get("in_stock", 0)) <= 0:
+        await callback.answer("⚠️ This product just went out of stock!", show_alert=True)
+        text, kb = await render_all_products_view(page=0)
+        await send_or_edit_message(callback.message, text, reply_markup=kb)
         return
     
     caption = format_qamify_product_caption(p)
@@ -1204,6 +1199,15 @@ async def cb_confirm_buywallet(callback: CallbackQuery):
             )
         else:
             await callback.answer(f"Error: {res.get('error')}", show_alert=True)
+            try:
+                await notify_admin(
+                    f"🚨 <b>Purchase / Supplier Alert!</b>\n\n"
+                    f"👤 User: @{username} (ID: <code>{user_id}</code>)\n"
+                    f"📦 Product ID: <code>#{p_id}</code> (Qty: {qty}x)\n"
+                    f"❌ Reason: <code>{res.get('error')}</code>"
+                )
+            except Exception:
+                pass
         return
     
     order_id = res["order_id"]
@@ -1226,16 +1230,27 @@ async def cb_confirm_buywallet(callback: CallbackQuery):
         await callback.message.edit_text(delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=None))
     await callback.answer("Purchase successful!")
     
-    # Notify Admin
+    # Notify Admin (via @foxzenadmin_bot + Store Bot)
     try:
+        supplier_lines = ""
+        if res.get("is_reseller_api"):
+            prov_cost = float(res.get("provider_cost") or 0.0)
+            profit = round(float(res["amount"]) - prov_cost, 2)
+            prov_bal_line = f"\n🏦 Supplier Wallet Left: <code>${res['provider_balance']:.2f} USD</code>" if res.get("provider_balance") is not None else ""
+            supplier_lines = (
+                f"\n🔌 Supplier: <b>{res.get('provider_name', 'Qamify')}</b> (Code: <code>{res.get('provider_order_id', 'N/A')}</code>)"
+                f"\n📈 Net Profit: <b>+${profit:.2f} USDT</b> (Cost: ${prov_cost:.2f}){prov_bal_line}"
+            )
+        status_title = "⏳ <b>New Supplier Order Processing!</b>" if res.get("is_pending") else "⚡ <b>New Purchase Delivered!</b>"
         await notify_admin(
-            f"⚡ <b>Automated Wallet Order Delivered!</b>\n\n"
-            f"Order: #{order_id}\n"
-            f"User: @{username} (ID: <code>{user_id}</code>)\n"
-            f"Product: {res['product_name']}\n"
-            f"Quantity: {qty}x\n"
-            f"Amount: ${res['amount']} USDT (Wallet Balance)\n"
-            f"Remaining User Balance: ${res['remaining_balance']:.2f} USDT"
+            f"{status_title}\n\n"
+            f"📦 Order: <code>#{order_id}</code>\n"
+            f"👤 Buyer: @{username} (ID: <code>{user_id}</code>)\n"
+            f"🛍️ Product: <b>{res['product_name']}</b> ({qty}x)\n"
+            f"💵 Paid: <b>${res['amount']} USDT</b> (Wallet Balance)\n"
+            f"💳 Buyer Balance Left: <code>${res['remaining_balance']:.2f} USDT</code>"
+            f"{supplier_lines}\n\n"
+            f"🌐 <i>Also logged live in Web Dashboard ➔ /orders</i>"
         )
     except Exception as e:
         logger.warning(f"Failed to notify admin: {e}")

@@ -193,7 +193,7 @@ async def live_stock_sync_loop():
         except Exception as e:
             logger.error(f"Live stock sync loop error: {e}")
 
-        await asyncio.sleep(120)
+        await asyncio.sleep(60)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

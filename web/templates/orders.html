@@ -26,6 +26,10 @@
             <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span>Delivered / Completed</span>
         </a>
+        <a href="/orders?status=PROCESSING" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold {% if current_status == 'PROCESSING' %}bg-indigo-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %} transition flex items-center space-x-1.5">
+            <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+            <span>Supplier Processing</span>
+        </a>
         <a href="/orders?status=PENDING_PAYMENT" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold {% if current_status == 'PENDING_PAYMENT' %}bg-sky-600 text-white{% else %}bg-slate-800 text-slate-300 hover:bg-slate-700{% endif %} transition flex items-center space-x-1.5">
             <span class="w-2 h-2 rounded-full bg-sky-400"></span>
             <span>Unpaid Checkout Attempts</span>
@@ -54,6 +58,9 @@
                         <!-- Order ID & Date -->
                         <td class="py-3.5 px-4">
                             <span class="font-mono font-bold text-emerald-400 text-xs">#{{ order.order_id }}</span>
+                            {% if order.provider_order_id %}
+                            <span class="block text-[10px] font-mono text-indigo-400 mt-0.5">🔌 {{ order.provider_order_id }}</span>
+                            {% endif %}
                             <p class="text-[11px] text-slate-500 mt-0.5">{{ order.created_at[:16] if order.created_at else '' }}</p>
                         </td>
 
@@ -114,6 +121,10 @@
                             {% if order.status == 'COMPLETED' %}
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                                 <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 mr-1.5"></span> Delivered
+                            </span>
+                            {% elif order.status == 'PROCESSING' %}
+                            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 animate-pulse">
+                                <span class="w-1.5 h-1.5 rounded-full bg-indigo-400 mr-1.5"></span> Supplier Processing
                             </span>
                             {% elif order.status == 'PENDING_VERIFICATION' %}
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20 animate-pulse">

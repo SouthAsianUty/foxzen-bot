@@ -685,9 +685,9 @@ async def get_processing_api_orders() -> list:
         return [dict(r) for r in await cursor.fetchall()]
 
 # --- Product Functions ---
-async def get_products(category_id: int = None, active_only: bool = False):
+async def get_products(category_id: int = None, active_only: bool = False, in_stock_only: bool = False):
     async with get_db() as db:
-        query = """
+        inner_query = """
             SELECT p.*, c.name as category_name, prv.name as provider_name,
                    CASE 
                        WHEN p.fulfillment_type = 'API' THEN COALESCE(p.api_stock, 0)
@@ -708,8 +708,14 @@ async def get_products(category_id: int = None, active_only: bool = False):
             conditions.append("p.is_active = 1")
             
         if conditions:
-            query += " WHERE " + " AND ".join(conditions)
-        query += " ORDER BY (CASE WHEN in_stock > 0 THEN 0 ELSE 1 END) ASC, p.id DESC"
+            inner_query += " WHERE " + " AND ".join(conditions)
+
+        outer_where = " WHERE sub.in_stock > 0" if in_stock_only else ""
+        query = f"""
+            SELECT * FROM ({inner_query}) sub
+            {outer_where}
+            ORDER BY CASE WHEN sub.in_stock > 0 THEN 0 ELSE 1 END ASC, sub.id DESC
+        """
         
         cursor = await db.execute(query, params)
         return [dict(row) for row in await cursor.fetchall()]
@@ -1172,7 +1178,10 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
                 "amount": order["amount"],
                 "remaining_balance": new_balance,
                 "is_pending": is_pending_delivery,
-                "provider_name": provider.get("name")
+                "provider_name": provider.get("name"),
+                "provider_order_id": prov_order_id,
+                "provider_cost": round(float(product.get("provider_price") or 0.0) * qty, 2),
+                "provider_balance": new_prov_balance
             }
 
         # Local stock branch
@@ -1322,6 +1331,9 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
                 "delivered_data": delivered_data,
                 "quantity": quantity,
                 "provider_name": provider.get("name"),
+                "provider_order_id": prov_order_id,
+                "provider_cost": round(float(product.get("provider_price") or 0.0) * quantity, 2),
+                "provider_balance": new_prov_balance,
                 "is_pending": is_pending_delivery,
                 "is_reseller_api": True
             }
