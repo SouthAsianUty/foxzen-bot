@@ -466,17 +466,29 @@ async def handle_start(message: Message, state: FSMContext):
     bot_username = bot_info.username or BOT_USERNAME
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
+async def render_all_products_view(page: int = 0):
+    """Builds the Qamify-style instant Shop catalog showing all active products immediately."""
+    products = await get_products(active_only=True)
+    if not products:
+        return (
+            "🛍️ <b>Foxzen Digital Shop</b>\n\n"
+            "⚠️ No products are available right now. Please check back shortly!",
+            back_to_home_keyboard()
+        )
+    in_stock_count = sum(1 for p in products if int(p.get("in_stock", 0)) > 0)
+    text = (
+        "🛍️ <b>Foxzen Digital Shop</b>\n"
+        f"⚡ <b>{in_stock_count}</b> of <b>{len(products)}</b> products in stock · <i>Instant Auto-Delivery</i>\n\n"
+        "👇 <i>Tap any product below to view details & buy instantly:</i>"
+    )
+    return text, products_keyboard(products, page=page, page_prefix="shop_page_")
+
 # --- Reply Keyboard Text & Command Triggers ---
 @router.message(Command("shop"))
 @router.message(F.text == "🛍️ SHOP")
 async def text_shop(message: Message):
-    text = (
-        "🛍️ <b>Foxzen Digital Store</b>\n\n"
-        "Select an option below to browse our shop:\n\n"
-        "• <b>🛒 View All Products:</b> View all items in 1-tap\n"
-        "• <b>📂 Categories Wise:</b> Browse items organized by category"
-    )
-    await message.answer(text, reply_markup=shop_menu_keyboard())
+    text, kb = await render_all_products_view(page=0)
+    await message.answer(text, reply_markup=kb)
 
 @router.message(Command("wallet"))
 @router.message(F.text.in_(["💱 Wallet", "👛 Wallet"]))
@@ -611,13 +623,22 @@ async def cb_home(callback: CallbackQuery, state: FSMContext):
 
 @router.callback_query(F.data == "nav_products")
 async def cb_products(callback: CallbackQuery):
-    text = (
-        "🛍️ <b>Foxzen Digital Store</b>\n\n"
-        "Select an option below to browse our shop:\n\n"
-        "• <b>🛒 View All Products:</b> View all items in 1-tap\n"
-        "• <b>📂 Categories Wise:</b> Browse items organized by category"
-    )
-    await send_or_edit_message(callback.message, text, reply_markup=shop_menu_keyboard())
+    text, kb = await render_all_products_view(page=0)
+    await send_or_edit_message(callback.message, text, reply_markup=kb)
+    await callback.answer()
+
+@router.callback_query(F.data.startswith("shop_page_"))
+async def cb_shop_page(callback: CallbackQuery):
+    try:
+        page = int(callback.data.replace("shop_page_", ""))
+    except ValueError:
+        page = 0
+    text, kb = await render_all_products_view(page=page)
+    await send_or_edit_message(callback.message, text, reply_markup=kb)
+    await callback.answer()
+
+@router.callback_query(F.data == "noop_page")
+async def cb_noop_page(callback: CallbackQuery):
     await callback.answer()
 
 @router.callback_query(F.data == "nav_categories")
@@ -852,15 +873,8 @@ async def cb_vendor(callback: CallbackQuery):
 # --- Product Browsing ---
 @router.callback_query(F.data == "cat_all")
 async def cb_cat_all(callback: CallbackQuery):
-    products = await get_products(active_only=True)
-    if not products:
-        await send_or_edit_message(callback.message, "⚠️ No products available right now.", reply_markup=back_to_home_keyboard())
-        return
-    text = (
-        "🛒 <b>All Available Products:</b>\n\n"
-        "Select any product below to view details and purchase with Instant Delivery:"
-    )
-    await send_or_edit_message(callback.message, text, reply_markup=products_keyboard(products))
+    text, kb = await render_all_products_view(page=0)
+    await send_or_edit_message(callback.message, text, reply_markup=kb)
     await callback.answer()
 
 @router.callback_query(F.data.startswith("cat_"))
