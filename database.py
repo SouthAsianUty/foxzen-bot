@@ -709,7 +709,7 @@ async def get_products(category_id: int = None, active_only: bool = False):
             
         if conditions:
             query += " WHERE " + " AND ".join(conditions)
-        query += " ORDER BY p.id DESC"
+        query += " ORDER BY (CASE WHEN in_stock > 0 THEN 0 ELSE 1 END) ASC, p.id DESC"
         
         cursor = await db.execute(query, params)
         return [dict(row) for row in await cursor.fetchall()]

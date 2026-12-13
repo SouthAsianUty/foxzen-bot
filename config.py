@@ -17,6 +17,10 @@ BINANCE_PAY_ID = os.getenv("BINANCE_PAY_ID", "").strip()
 BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "").strip()
 BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "").strip()
 
+QAMIFY_API_KEY = os.getenv("QAMIFY_API_KEY", "").strip()
+QAMIFY_API_URL = os.getenv("QAMIFY_API_URL", "https://api.qamify.co").strip()
+QAMIFY_MARKUP_PERCENT = float(os.getenv("QAMIFY_MARKUP_PERCENT", "25.0"))
+
 WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
 WEB_PORT = int(os.getenv("PORT", os.getenv("WEB_PORT", "8000")))
 SECRET_KEY = os.getenv("SECRET_KEY", "foxzen_default_secret_key_change_me")

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 import uvicorn
 from fastapi import FastAPI
 
-from config import WEB_HOST, WEB_PORT, BOT_TOKEN, ADMIN_BOT_TOKEN
+from config import WEB_HOST, WEB_PORT, BOT_TOKEN, ADMIN_BOT_TOKEN, QAMIFY_API_KEY, QAMIFY_API_URL, QAMIFY_MARKUP_PERCENT
 from database import init_db, get_setting
 from bot.bot_instance import init_bot, get_bot, get_dp
 from bot.handlers import router as bot_router
@@ -201,6 +201,23 @@ async def lifespan(app: FastAPI):
     logger.info("Initializing database...")
     await init_db()
     logger.info("Database initialized successfully.")
+
+    # Auto-bootstrap Qamify Reseller API if QAMIFY_API_KEY env var is configured
+    if QAMIFY_API_KEY:
+        try:
+            from database import get_qamify_provider, upsert_qamify_provider, sync_provider_catalog
+            existing_q = await get_qamify_provider()
+            if not existing_q or existing_q.get("api_key") != QAMIFY_API_KEY:
+                q_id = await upsert_qamify_provider(
+                    api_key=QAMIFY_API_KEY,
+                    api_url=QAMIFY_API_URL,
+                    markup_percent=QAMIFY_MARKUP_PERCENT,
+                    auto_sync=1
+                )
+                sync_res = await sync_provider_catalog(q_id, import_new=True)
+                logger.info(f"Auto-bootstrapped Qamify Reseller API: {sync_res}")
+        except Exception as e:
+            logger.error(f"Qamify startup auto-bootstrap error: {e}")
     
     # Start store bot, admin bot, and live stock sync loop
     await start_bot_service()

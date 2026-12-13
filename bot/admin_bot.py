@@ -1453,6 +1453,60 @@ async def cmd_admin_qamify(message: Message, state: FSMContext):
     text, kb = await render_qamify_panel()
     await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
+@admin_router.message(F.text.startswith("/setqamify"))
+async def cmd_admin_setqamify(message: Message, state: FSMContext):
+    await state.clear()
+    parts = message.text.strip().split()
+    if len(parts) < 2:
+        await message.answer(
+            "⚠️ Usage: <code>/setqamify YOUR_QAMIFY_API_KEY [margin_percent]</code>\n"
+            "Example: <code>/setqamify qamify_xxxx 25</code>",
+            parse_mode=ParseMode.HTML
+        )
+        return
+    raw_key = parts[1].strip()
+    margin = 25.0
+    if len(parts) >= 3:
+        try:
+            margin = max(0.0, float(parts[2].replace("%", "")))
+        except ValueError:
+            margin = 25.0
+
+    wait_msg = await message.answer("⏳ Connecting Qamify API & importing all live products...", parse_mode=ParseMode.HTML)
+    from reseller_api import test_provider_connection
+    test_res = await test_provider_connection("https://api.qamify.co", raw_key)
+    if not test_res.get("success"):
+        await wait_msg.edit_text(
+            f"❌ <b>Qamify API Key Rejected!</b>\nError: <code>{test_res.get('message', 'Invalid Key')}</code>",
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    pid = await upsert_qamify_provider(api_key=raw_key, api_url="https://api.qamify.co", markup_percent=margin, auto_sync=1)
+    sync_res = await sync_provider_catalog(pid, import_new=True, markup_percent=margin)
+    if not sync_res.get("success"):
+        await wait_msg.edit_text(
+            f"⚠️ Key saved, but sync failed: <code>{sync_res.get('error', 'Unknown error')}</code>",
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    bal_str = f"${sync_res['balance']:.2f} USD" if sync_res.get("balance") is not None else "$0.00 USD"
+    summary = (
+        "🎉 <b>Qamify Connected &amp; 1-Click Sync Complete!</b>\n\n"
+        f"🆕 <b>Imported Products:</b> <code>{sync_res['imported']}</code>\n"
+        f"🔄 <b>Updated Live Stock:</b> <code>{sync_res['updated']}</code>\n"
+        f"📈 <b>Profit Margin:</b> <code>+{margin:.0f}%</code>\n"
+        f"💰 <b>Qamify Wallet Balance:</b> <b>{bal_str}</b>\n"
+        f"🔄 <b>Auto-Sync:</b> Active (Every 2 mins ✅)\n\n"
+        "<i>Ab saare Qamify products @foxzen_bot me live dikh rahe hain!</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📦 Manage / Delete Products", callback_data="adm_view_all_prods:0")],
+        [InlineKeyboardButton(text="⚡ Open Qamify Panel", callback_data="adm_qamify_menu")]
+    ])
+    await wait_msg.edit_text(summary, reply_markup=kb, parse_mode=ParseMode.HTML)
+
 @admin_router.callback_query(F.data == "adm_qamify_menu")
 async def cb_admin_qamify_menu(callback: CallbackQuery, state: FSMContext):
     await state.clear()

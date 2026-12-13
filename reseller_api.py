@@ -75,6 +75,9 @@ def _parse_qamify_products(data: Any) -> List[Dict[str, Any]]:
         name = str(item.get("name") or "").strip()
         if pid is None or not name:
             continue
+        emoji_str = str(item.get("emoji") or "").strip()
+        if emoji_str and not name.startswith(emoji_str):
+            name = f"{emoji_str} {name}"
 
         # Exact cent price calculation
         price_val = 0.0
