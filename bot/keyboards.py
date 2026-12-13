@@ -209,8 +209,8 @@ def categories_keyboard(categories: list, has_uncategorized: bool = False):
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def products_keyboard(products: list, category_name: str = None, page: int = 0, per_page: int = 10, page_prefix: str = "shop_page_"):
-    """Qamify-style direct in-stock product catalog (no categories clutter, real live stock)"""
+def products_keyboard(products: list, category_name: str = None, page: int = 0, per_page: int = 95, page_prefix: str = "shop_page_"):
+    """Qamify-style direct in-stock product catalog (all products on 1 single page, real live stock)"""
     buttons = []
     total = len(products)
     total_pages = max(1, (total + per_page - 1) // per_page)

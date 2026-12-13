@@ -29,14 +29,11 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 
 # Database Path (supports persistent volume e.g. /data in Railway / Docker)
 DATA_DIR = os.getenv("DATA_DIR", "").strip()
+if not DATA_DIR and Path("/data").is_dir():
+    DATA_DIR = "/data"
 if DATA_DIR:
     data_dir_path = Path(DATA_DIR)
     data_dir_path.mkdir(parents=True, exist_ok=True)
-    target_db = data_dir_path / "bot_database.db"
-    source_db = BASE_DIR / "bot_database.db"
-    if not target_db.exists() and source_db.exists():
-        import shutil
-        shutil.copy2(source_db, target_db)
-    DB_PATH = target_db
+    DB_PATH = data_dir_path / "bot_database.db"
 else:
     DB_PATH = BASE_DIR / "bot_database.db"

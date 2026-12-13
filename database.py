@@ -219,30 +219,6 @@ async def init_db():
         for k, v in default_settings.items():
             await db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v or "")))
         
-        # Insert sample category & product if database is empty
-        cursor = await db.execute("SELECT COUNT(*) FROM categories")
-        count = (await cursor.fetchone())[0]
-        if count == 0:
-            await db.execute("INSERT INTO categories (name, description, icon) VALUES ('Streaming & VPN', 'Premium streaming accounts and VPN services', '🎬')")
-            await db.execute("INSERT INTO categories (name, description, icon) VALUES ('Mail & Webmail', 'Private outlook, hotmail & webmail accounts', '📧')")
-            await db.execute("INSERT INTO categories (name, description, icon) VALUES ('Gaming & Gift Cards', 'Game keys, Steam & digital gift cards', '🎮')")
-            await db.execute("INSERT INTO categories (name, description, icon) VALUES ('Software & Tools', 'Software licenses, utilities and subscriptions', '⚡')")
-            cat_id = 1
-            await db.execute("""
-                INSERT INTO products (category_id, name, description, price, delivery_instructions) 
-                VALUES (?, ?, ?, ?, ?)
-            """, (
-                cat_id,
-                "NordVPN 1 Month Premium",
-                "High speed ultra secure VPN account with 1 month warranty.",
-                2.50,
-                "Warranty: 30 days. Do not change the email or password."
-            ))
-            # Insert sample stock
-            await db.execute("""
-                INSERT INTO stock_items (product_id, data) VALUES (1, 'demo_user@vpnmail.com:SecurePass2026')
-            """)
-        
         await db.commit()
 
 # --- User Functions ---
