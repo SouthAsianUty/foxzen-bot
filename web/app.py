@@ -42,7 +42,14 @@ from database import (
     add_provider,
     update_provider,
     delete_provider,
-    update_provider_balance
+    update_provider_balance,
+    update_provider_sync_settings,
+    get_qamify_provider,
+    upsert_qamify_provider,
+    get_excluded_provider_products,
+    clear_excluded_provider_products,
+    sync_provider_catalog,
+    sync_all_active_providers_stock
 )
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from binance import test_binance_api_credentials, verify_binance_pay_transaction
@@ -610,13 +617,108 @@ async def test_binance_api_route(api_key: str = Form(""), api_secret: str = Form
 async def providers_page(request: Request, alert: str = None, error: str = None, admin: str = Depends(get_current_admin)):
     providers = await get_providers()
     categories = await get_categories()
+    qamify_provider = await get_qamify_provider()
+    excluded_counts = {}
+    for prv in providers:
+        ex_list = await get_excluded_provider_products(prv["id"])
+        excluded_counts[prv["id"]] = len(ex_list)
     return templates.TemplateResponse(request=request, name="providers.html", context={
         "active_page": "providers",
         "providers": providers,
         "categories": categories,
+        "qamify_provider": qamify_provider,
+        "excluded_counts": excluded_counts,
         "alert_msg": alert or error,
         "alert_type": "error" if error else ("success" if alert else None)
     })
+
+@web_app.post("/providers/qamify-setup")
+async def qamify_one_click_setup(
+    api_key: str = Form(...),
+    api_url: str = Form("https://api.qamify.co"),
+    markup_percent: float = Form(25.0),
+    markup_fixed: float = Form(0.0),
+    auto_sync: str = Form("1"),
+    import_now: str = Form("1"),
+    admin: str = Depends(get_current_admin)
+):
+    from urllib.parse import quote_plus
+    auto_val = 1 if auto_sync == "1" else 0
+    pid = await upsert_qamify_provider(
+        api_key=api_key.strip(),
+        api_url=api_url.strip() or "https://api.qamify.co",
+        markup_percent=markup_percent,
+        markup_fixed=markup_fixed,
+        auto_sync=auto_val
+    )
+    if import_now == "1":
+        res = await sync_provider_catalog(
+            pid,
+            import_new=True,
+            markup_percent=markup_percent,
+            markup_fixed=markup_fixed
+        )
+        if not res.get("success"):
+            return RedirectResponse(
+                url=f"/providers?error={quote_plus('Qamify saved, but sync failed: ' + str(res.get('error', 'Unknown error')))}",
+                status_code=status.HTTP_303_SEE_OTHER
+            )
+        bal_part = f" | Wallet: ${res['balance']:.2f} USD" if res.get("balance") is not None else ""
+        msg = f"Qamify 1-Click Sync Complete! Imported: {res['imported']} new, Updated: {res['updated']} live stock{bal_part}"
+        return RedirectResponse(url=f"/providers?alert={quote_plus(msg)}", status_code=status.HTTP_303_SEE_OTHER)
+    return RedirectResponse(url="/providers?alert=Qamify+API+saved+successfully!", status_code=status.HTTP_303_SEE_OTHER)
+
+@web_app.post("/providers/{provider_id}/sync-all")
+async def sync_all_provider_products_action(
+    provider_id: int,
+    markup_percent: str = Form(""),
+    markup_fixed: str = Form(""),
+    reprice_existing: str = Form("0"),
+    admin: str = Depends(get_current_admin)
+):
+    pct = float(markup_percent) if markup_percent.strip() != "" else None
+    fix = float(markup_fixed) if markup_fixed.strip() != "" else None
+    if pct is not None or fix is not None:
+        prv = await get_provider(provider_id)
+        if prv:
+            await update_provider_sync_settings(
+                provider_id,
+                markup_percent=pct if pct is not None else (prv.get("markup_percent") or 25.0),
+                markup_fixed=fix if fix is not None else (prv.get("markup_fixed") or 0.0),
+                auto_sync=int(prv.get("auto_sync") if prv.get("auto_sync") is not None else 1)
+            )
+    res = await sync_provider_catalog(
+        provider_id,
+        import_new=True,
+        markup_percent=pct,
+        markup_fixed=fix,
+        reprice_existing=(reprice_existing == "1")
+    )
+    return JSONResponse(content=res)
+
+@web_app.post("/providers/{provider_id}/sync-stock")
+async def sync_stock_only_action(provider_id: int, admin: str = Depends(get_current_admin)):
+    res = await sync_provider_catalog(provider_id, import_new=False)
+    return JSONResponse(content=res)
+
+@web_app.post("/providers/{provider_id}/restore-excluded")
+async def restore_excluded_products_action(provider_id: int, admin: str = Depends(get_current_admin)):
+    count = await clear_excluded_provider_products(provider_id)
+    return RedirectResponse(
+        url=f"/providers?alert=Restored+{count}+excluded+products.+Click+Sync+All+to+re-import+them.",
+        status_code=status.HTTP_303_SEE_OTHER
+    )
+
+@web_app.post("/products/sync-live-stock")
+async def sync_all_live_stock_web(admin: str = Depends(get_current_admin)):
+    from urllib.parse import quote_plus
+    results = await sync_all_active_providers_stock()
+    if not results:
+        return RedirectResponse(url="/products?alert=No+active+API+suppliers+to+sync.", status_code=status.HTTP_303_SEE_OTHER)
+    total_upd = sum(r.get("updated", 0) for r in results if r.get("success"))
+    total_oos = sum(r.get("out_of_stock", 0) for r in results if r.get("success"))
+    msg = f"Live stock synchronized! Updated {total_upd} products ({total_oos} marked out of stock)."
+    return RedirectResponse(url=f"/products?alert={quote_plus(msg)}", status_code=status.HTTP_303_SEE_OTHER)
 
 @web_app.post("/providers/create")
 async def create_provider_action(

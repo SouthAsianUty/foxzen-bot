@@ -12,6 +12,12 @@
             <p class="text-sm text-slate-400">Manage digital products, pricing in USDT, and category grouping.</p>
         </div>
         <div class="flex items-center space-x-3">
+            <form action="/products/sync-live-stock" method="POST" class="inline">
+                <button type="submit" class="inline-flex items-center space-x-2 px-3.5 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-sm font-semibold rounded-xl border border-blue-500/30 transition">
+                    <i class="fa-solid fa-rotate text-xs"></i>
+                    <span>Sync Live Stock</span>
+                </button>
+            </form>
             <button onclick="toggleModal('categoryModal')" class="inline-flex items-center space-x-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-xl border border-slate-700 transition">
                 <i class="fa-solid fa-folder-plus text-xs"></i>
                 <span>Add Category</span>
@@ -71,11 +77,22 @@
                 <div class="mb-4 flex flex-wrap gap-2">
                     {% if p.fulfillment_type == 'API' %}
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-500/10 text-blue-400 border border-blue-500/20">
-                        <i class="fa-solid fa-plug-circle-bolt mr-1.5 text-[10px]"></i> Reseller API: {{ p.provider_name or 'Connected' }}
+                        <i class="fa-solid fa-plug-circle-bolt mr-1.5 text-[10px]"></i> {{ p.provider_name or 'Reseller API' }}
                     </span>
+                    {% if p.in_stock > 0 %}
                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                        ⚡ Auto-Buy
+                        <span class="w-2 h-2 rounded-full bg-emerald-400 mr-1.5"></span> {% if p.in_stock >= 999 %}⚡ Unlimited Stock{% else %}Live Stock: {{ p.in_stock }}{% endif %}
                     </span>
+                    {% else %}
+                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                        <span class="w-2 h-2 rounded-full bg-rose-400 mr-1.5"></span> Out of Stock (0)
+                    </span>
+                    {% endif %}
+                    {% if p.provider_price %}
+                    <span class="inline-flex items-center px-2 py-1 rounded-full text-[11px] font-medium bg-slate-800 text-slate-300 border border-slate-700">
+                        Cost: ${{ "%.2f"|format(p.provider_price) }}
+                    </span>
+                    {% endif %}
                     {% else %}
                         {% if p.in_stock > 0 %}
                         <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">

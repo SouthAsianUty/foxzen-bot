@@ -20,6 +20,7 @@ logger = logging.getLogger("FoxzenBot")
 
 bot_task: asyncio.Task = None
 admin_bot_task: asyncio.Task = None
+stock_sync_task: asyncio.Task = None
 
 async def start_bot_service():
     """Initializes and runs Telegram Bot polling in the background"""
@@ -105,6 +106,7 @@ async def start_admin_bot_service():
                 await adm_bot.set_my_commands([
                     BotCommand(command="start", description="Open Master Admin Dashboard"),
                     BotCommand(command="menu", description="Open Master Admin Dashboard"),
+                    BotCommand(command="qamify", description="Qamify 1-Click Sync & Live Stock"),
                     BotCommand(command="stats", description="View live store analytics"),
                     BotCommand(command="orders", description="View recent customer orders"),
                     BotCommand(command="supplier", description="Check supplier wallet balance"),
@@ -122,6 +124,77 @@ async def start_admin_bot_service():
 
         admin_bot_task = asyncio.create_task(admin_poll_runner())
 
+async def live_stock_sync_loop():
+    """Background worker: syncs live stock from Qamify/suppliers every 2 minutes & delivers pending API orders."""
+    from database import (
+        sync_all_active_providers_stock,
+        get_processing_api_orders,
+        get_provider,
+        complete_order,
+        cancel_order,
+        update_user_balance
+    )
+    from reseller_api import check_provider_order_status
+    from bot.bot_instance import send_user_notification, notify_admin
+
+    await asyncio.sleep(15)
+    while True:
+        try:
+            # 1. Sync live stock & wallet balance for all active auto-sync providers
+            results = await sync_all_active_providers_stock()
+            for r in results:
+                if r.get("success"):
+                    logger.info(
+                        f"Live Stock Sync [{r.get('provider_name')}]: "
+                        f"updated={r.get('updated')}, oos={r.get('out_of_stock')}, balance={r.get('balance')}"
+                    )
+
+            # 2. Poll any pending/processing Qamify orders for deferred delivery
+            pending_orders = await get_processing_api_orders()
+            for ord_row in pending_orders:
+                provider = await get_provider(ord_row["provider_id"])
+                if not provider:
+                    continue
+                st = await check_provider_order_status(provider, ord_row["provider_order_id"])
+                if not st.get("success"):
+                    continue
+                if st.get("status") == "completed" and st.get("delivered_data"):
+                    await complete_order(ord_row["order_id"], st["delivered_data"])
+                    await send_user_notification(
+                        ord_row["telegram_id"],
+                        f"🎉 <b>Order Delivered!</b>\n\n"
+                        f"Order ID: <b>#{ord_row['order_id']}</b>\n"
+                        f"Product: <b>{ord_row['product_name']}</b>\n\n"
+                        f"🔑 <b>Your Credentials / Details:</b>\n"
+                        f"<code>{st['delivered_data']}</code>"
+                    )
+                    await notify_admin(
+                        f"✅ <b>Deferred Supplier Order Delivered</b>\n"
+                        f"Order: <b>#{ord_row['order_id']}</b> ({ord_row['provider_order_id']})\n"
+                        f"Product: {ord_row['product_name']}"
+                    )
+                elif st.get("status") == "refunded":
+                    await cancel_order(ord_row["order_id"], reason=f"Supplier refunded: {st.get('delivery_error', '')}")
+                    await update_user_balance(ord_row["telegram_id"], float(ord_row["amount"]))
+                    await send_user_notification(
+                        ord_row["telegram_id"],
+                        f"♻️ <b>Order Refunded to Wallet</b>\n\n"
+                        f"Order <b>#{ord_row['order_id']}</b> ({ord_row['product_name']}) could not be fulfilled by supplier.\n"
+                        f"💰 <b>${float(ord_row['amount']):.2f} USDT</b> has been refunded to your Foxzen Wallet automatically."
+                    )
+                    await notify_admin(
+                        f"♻️ <b>Supplier Order Refunded</b>\n"
+                        f"Order: <b>#{ord_row['order_id']}</b> ({ord_row['provider_order_id']})\n"
+                        f"Buyer wallet refunded ${float(ord_row['amount']):.2f} USDT."
+                    )
+        except asyncio.CancelledError:
+            logger.info("Live stock sync worker stopped.")
+            break
+        except Exception as e:
+            logger.error(f"Live stock sync loop error: {e}")
+
+        await asyncio.sleep(120)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
@@ -129,16 +202,19 @@ async def lifespan(app: FastAPI):
     await init_db()
     logger.info("Database initialized successfully.")
     
-    # Start store bot and admin bot
+    # Start store bot, admin bot, and live stock sync loop
     await start_bot_service()
     await start_admin_bot_service()
+    global stock_sync_task
+    stock_sync_task = asyncio.create_task(live_stock_sync_loop())
+    logger.info("Background Live Stock Sync worker started (every 120s).")
     
     yield
     
     # Shutdown
     logger.info("Shutting down...")
     global bot_task, admin_bot_task
-    for task in [bot_task, admin_bot_task]:
+    for task in [bot_task, admin_bot_task, stock_sync_task]:
         if task and not task.done():
             task.cancel()
             try:

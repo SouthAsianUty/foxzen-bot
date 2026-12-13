@@ -143,8 +143,36 @@ async def init_db():
                 api_secret TEXT DEFAULT '',
                 balance REAL DEFAULT 0.0,
                 is_active INTEGER DEFAULT 1,
+                markup_percent REAL DEFAULT 25.0,
+                markup_fixed REAL DEFAULT 0.0,
+                auto_sync INTEGER DEFAULT 1,
+                last_sync_at TEXT DEFAULT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
+
+        # Ensure provider sync/margin columns exist
+        cursor = await db.execute("PRAGMA table_info(providers)")
+        prv_cols = [r[1] for r in await cursor.fetchall()]
+        if "markup_percent" not in prv_cols:
+            await db.execute("ALTER TABLE providers ADD COLUMN markup_percent REAL DEFAULT 25.0")
+        if "markup_fixed" not in prv_cols:
+            await db.execute("ALTER TABLE providers ADD COLUMN markup_fixed REAL DEFAULT 0.0")
+        if "auto_sync" not in prv_cols:
+            await db.execute("ALTER TABLE providers ADD COLUMN auto_sync INTEGER DEFAULT 1")
+        if "last_sync_at" not in prv_cols:
+            await db.execute("ALTER TABLE providers ADD COLUMN last_sync_at TEXT DEFAULT NULL")
+
+        # Excluded Provider Products (products removed by admin won't be re-added by auto-sync)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS excluded_provider_products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                provider_id INTEGER NOT NULL,
+                provider_product_id TEXT NOT NULL,
+                product_name TEXT DEFAULT '',
+                excluded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(provider_id, provider_product_id)
             );
         """)
 
@@ -159,6 +187,10 @@ async def init_db():
             await db.execute("ALTER TABLE products ADD COLUMN provider_product_id TEXT DEFAULT NULL")
         if "provider_price" not in p_cols:
             await db.execute("ALTER TABLE products ADD COLUMN provider_price REAL DEFAULT 0.0")
+        if "api_stock" not in p_cols:
+            await db.execute("ALTER TABLE products ADD COLUMN api_stock INTEGER DEFAULT 999")
+        if "delivery_type" not in p_cols:
+            await db.execute("ALTER TABLE products ADD COLUMN delivery_type TEXT DEFAULT 'auto'")
         
         # Settings Table
         await db.execute("""
@@ -377,13 +409,288 @@ async def update_provider_balance(provider_id: int, balance: float):
         await db.execute("UPDATE providers SET balance = ?, updated_at = ? WHERE id = ?", (balance, datetime.now().isoformat(), provider_id))
         await db.commit()
 
+async def update_provider_sync_settings(provider_id: int, markup_percent: float = 25.0, markup_fixed: float = 0.0, auto_sync: int = 1):
+    async with get_db() as db:
+        await db.execute("""
+            UPDATE providers SET markup_percent = ?, markup_fixed = ?, auto_sync = ?, updated_at = ?
+            WHERE id = ?
+        """, (float(markup_percent), float(markup_fixed), int(auto_sync), datetime.now().isoformat(), provider_id))
+        await db.commit()
+
+async def get_qamify_provider():
+    """Returns the connected Qamify provider row if configured, else None."""
+    async with get_db() as db:
+        cursor = await db.execute("""
+            SELECT * FROM providers
+            WHERE LOWER(api_url) LIKE '%qamify.co%' OR LOWER(name) LIKE '%qamify%'
+            ORDER BY id DESC LIMIT 1
+        """)
+        row = await cursor.fetchone()
+        return dict(row) if row else None
+
+async def upsert_qamify_provider(
+    api_key: str,
+    api_url: str = "https://api.qamify.co",
+    markup_percent: float = 25.0,
+    markup_fixed: float = 0.0,
+    auto_sync: int = 1
+) -> int:
+    """Creates or updates the Qamify Reseller API provider in 1 click."""
+    existing = await get_qamify_provider()
+    clean_url = (api_url or "https://api.qamify.co").strip().rstrip("/")
+    clean_key = api_key.strip()
+    now = datetime.now().isoformat()
+    async with get_db() as db:
+        if existing:
+            await db.execute("""
+                UPDATE providers SET
+                    name = 'Qamify Reseller',
+                    api_url = ?,
+                    api_key = ?,
+                    markup_percent = ?,
+                    markup_fixed = ?,
+                    auto_sync = ?,
+                    is_active = 1,
+                    updated_at = ?
+                WHERE id = ?
+            """, (clean_url, clean_key, float(markup_percent), float(markup_fixed), int(auto_sync), now, existing["id"]))
+            await db.commit()
+            return existing["id"]
+        else:
+            cursor = await db.execute("""
+                INSERT INTO providers (name, api_url, api_key, api_secret, balance, is_active, markup_percent, markup_fixed, auto_sync, updated_at)
+                VALUES ('Qamify Reseller', ?, ?, '', 0.0, 1, ?, ?, ?, ?)
+            """, (clean_url, clean_key, float(markup_percent), float(markup_fixed), int(auto_sync), now))
+            await db.commit()
+            return cursor.lastrowid
+
+async def get_excluded_provider_products(provider_id: int) -> list:
+    async with get_db() as db:
+        cursor = await db.execute(
+            "SELECT * FROM excluded_provider_products WHERE provider_id = ? ORDER BY excluded_at DESC",
+            (provider_id,)
+        )
+        return [dict(r) for r in await cursor.fetchall()]
+
+async def exclude_provider_product(provider_id: int, provider_product_id: str, product_name: str = ""):
+    async with get_db() as db:
+        await db.execute("""
+            INSERT OR IGNORE INTO excluded_provider_products (provider_id, provider_product_id, product_name)
+            VALUES (?, ?, ?)
+        """, (provider_id, str(provider_product_id), product_name or ""))
+        await db.commit()
+
+async def unexclude_provider_product(provider_id: int, provider_product_id: str):
+    async with get_db() as db:
+        await db.execute(
+            "DELETE FROM excluded_provider_products WHERE provider_id = ? AND provider_product_id = ?",
+            (provider_id, str(provider_product_id))
+        )
+        await db.commit()
+
+async def clear_excluded_provider_products(provider_id: int) -> int:
+    async with get_db() as db:
+        cursor = await db.execute("DELETE FROM excluded_provider_products WHERE provider_id = ?", (provider_id,))
+        await db.commit()
+        return cursor.rowcount
+
+_CATEGORY_ICON_MAP = {
+    "AI Tools": "🤖",
+    "Design & Software": "🎨",
+    "Streaming & Music": "🎬",
+    "VPN & Security": "🔒",
+    "Productivity & Accounts": "💼",
+    "Digital Goods": "📦",
+}
+
+async def _get_or_create_category_id(db, category_name: str) -> int:
+    clean_name = (category_name or "Digital Goods").strip()
+    cursor = await db.execute("SELECT id FROM categories WHERE LOWER(name) = LOWER(?) LIMIT 1", (clean_name,))
+    row = await cursor.fetchone()
+    if row:
+        return int(row[0])
+    icon = _CATEGORY_ICON_MAP.get(clean_name, "📁")
+    cursor = await db.execute(
+        "INSERT INTO categories (name, description, icon) VALUES (?, ?, ?)",
+        (clean_name, f"{clean_name} (Auto-synced)", icon)
+    )
+    return cursor.lastrowid
+
+async def sync_provider_catalog(
+    provider_id: int,
+    import_new: bool = True,
+    markup_percent: float = None,
+    markup_fixed: float = None,
+    reprice_existing: bool = False,
+    skip_input_required: bool = True
+) -> dict:
+    """
+    1-Click Sync & Live Stock Synchronizer for Qamify (and any reseller provider).
+    - Imports all non-excluded products when import_new=True
+    - Always syncs REAL live stock (api_stock) & wholesale cost for existing synced products
+    - Never re-adds products the admin removed (tracked in excluded_provider_products)
+    - Marks discontinued/unlisted supplier products as 0 stock so users can't buy them
+    """
+    provider = await get_provider(provider_id)
+    if not provider:
+        return {"success": False, "error": "Provider not found."}
+
+    from reseller_api import fetch_provider_products, check_provider_balance
+
+    cat_res = await fetch_provider_products(provider)
+    if not cat_res.get("success"):
+        return {
+            "success": False,
+            "error": cat_res.get("error", "Could not fetch catalog from supplier."),
+            "provider_name": provider.get("name")
+        }
+
+    live_products = cat_res.get("products") or []
+    live_balance = await check_provider_balance(provider)
+
+    eff_markup_pct = float(markup_percent if markup_percent is not None else (provider.get("markup_percent") if provider.get("markup_percent") is not None else 25.0))
+    eff_markup_fix = float(markup_fixed if markup_fixed is not None else (provider.get("markup_fixed") if provider.get("markup_fixed") is not None else 0.0))
+
+    imported = 0
+    updated = 0
+    skipped_excluded = 0
+    skipped_input_req = 0
+    marked_oos = 0
+    now = datetime.now().isoformat()
+
+    async with get_db() as db:
+        if live_balance is not None:
+            await db.execute(
+                "UPDATE providers SET balance = ?, last_sync_at = ?, updated_at = ? WHERE id = ?",
+                (live_balance, now, now, provider_id)
+            )
+        else:
+            await db.execute(
+                "UPDATE providers SET last_sync_at = ?, updated_at = ? WHERE id = ?",
+                (now, now, provider_id)
+            )
+
+        # Load excluded product IDs
+        c_ex = await db.execute(
+            "SELECT provider_product_id FROM excluded_provider_products WHERE provider_id = ?",
+            (provider_id,)
+        )
+        excluded_ids = {str(r[0]) for r in await c_ex.fetchall()}
+
+        # Load existing products linked to this provider
+        c_cur = await db.execute(
+            "SELECT id, provider_product_id, price, api_stock FROM products WHERE fulfillment_type = 'API' AND provider_id = ?",
+            (provider_id,)
+        )
+        existing_map = {str(r[1]): {"id": r[0], "price": float(r[2]), "api_stock": int(r[3] or 0)} for r in await c_cur.fetchall()}
+
+        seen_live_ids = set()
+
+        for item in live_products:
+            pid_str = str(item.get("id") or "").strip()
+            if not pid_str:
+                continue
+            seen_live_ids.add(pid_str)
+
+            if pid_str in excluded_ids:
+                skipped_excluded += 1
+                continue
+
+            wholesale = float(item.get("price") or 0.0)
+            live_stock = int(item.get("stock") if item.get("stock") is not None else 0)
+            delivery_type = str(item.get("delivery_type") or "auto")
+            req_fields = [f for f in (item.get("customer_input_fields") or []) if isinstance(f, dict) and f.get("required")]
+
+            if pid_str in existing_map:
+                ex = existing_map[pid_str]
+                new_price = ex["price"]
+                # Auto-protect margin if wholesale price increased above current retail price, or if explicit reprice requested
+                if reprice_existing or (wholesale > 0 and new_price < wholesale):
+                    new_price = max(0.05, round(wholesale * (1.0 + eff_markup_pct / 100.0) + eff_markup_fix, 2))
+                await db.execute("""
+                    UPDATE products SET
+                        api_stock = ?,
+                        provider_price = ?,
+                        price = ?,
+                        delivery_type = ?
+                    WHERE id = ?
+                """, (live_stock, wholesale, new_price, delivery_type, ex["id"]))
+                updated += 1
+            elif import_new:
+                if skip_input_required and req_fields:
+                    skipped_input_req += 1
+                    continue
+
+                cat_id = await _get_or_create_category_id(db, item.get("category") or "Digital Goods")
+                sell_price = max(0.05, round(wholesale * (1.0 + eff_markup_pct / 100.0) + eff_markup_fix, 2))
+                desc = (item.get("description") or "").strip() or f"Instant digital delivery powered by {provider['name']}."
+                instr = (item.get("instructions") or "").strip() or "Instant Auto-Delivery. Keep your credentials safe."
+                img_url = (item.get("image_url") or "").strip()
+
+                await db.execute("""
+                    INSERT INTO products (
+                        category_id, name, description, price, delivery_instructions, image_url,
+                        is_active, fulfillment_type, provider_id, provider_product_id, provider_price,
+                        api_stock, delivery_type
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, 1, 'API', ?, ?, ?, ?, ?)
+                """, (
+                    cat_id, item["name"], desc, sell_price, instr, img_url,
+                    provider_id, pid_str, wholesale, live_stock, delivery_type
+                ))
+                imported += 1
+
+        # Any previously synced product no longer listed by supplier -> set live stock to 0
+        for old_pid, ex in existing_map.items():
+            if old_pid not in seen_live_ids and ex["api_stock"] != 0:
+                await db.execute("UPDATE products SET api_stock = 0 WHERE id = ?", (ex["id"],))
+                marked_oos += 1
+
+        await db.commit()
+
+    return {
+        "success": True,
+        "provider_id": provider_id,
+        "provider_name": provider.get("name"),
+        "balance": live_balance,
+        "total_live": len(live_products),
+        "imported": imported,
+        "updated": updated,
+        "out_of_stock": marked_oos,
+        "skipped_excluded": skipped_excluded,
+        "skipped_input_required": skipped_input_req,
+        "markup_percent": eff_markup_pct,
+        "markup_fixed": eff_markup_fix
+    }
+
+async def sync_all_active_providers_stock():
+    """Background worker helper: syncs live stock & balances for all active auto-sync providers."""
+    providers = await get_providers(active_only=True)
+    results = []
+    for prv in providers:
+        if int(prv.get("auto_sync") if prv.get("auto_sync") is not None else 1) == 1:
+            res = await sync_provider_catalog(prv["id"], import_new=False)
+            results.append(res)
+    return results
+
+async def get_processing_api_orders() -> list:
+    """Returns Qamify/API orders awaiting asynchronous supplier delivery (status = 'PROCESSING')."""
+    async with get_db() as db:
+        cursor = await db.execute("""
+            SELECT o.*, p.provider_id
+            FROM orders o
+            JOIN products p ON o.product_id = p.id
+            WHERE o.status = 'PROCESSING' AND o.provider_order_id IS NOT NULL AND o.provider_order_id != ''
+        """)
+        return [dict(r) for r in await cursor.fetchall()]
+
 # --- Product Functions ---
 async def get_products(category_id: int = None, active_only: bool = False):
     async with get_db() as db:
         query = """
             SELECT p.*, c.name as category_name, prv.name as provider_name,
                    CASE 
-                       WHEN p.fulfillment_type = 'API' THEN 999
+                       WHEN p.fulfillment_type = 'API' THEN COALESCE(p.api_stock, 0)
                        ELSE (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.is_sold = 0)
                    END as in_stock
             FROM products p
@@ -412,7 +719,7 @@ async def get_product(product_id: int):
         cursor = await db.execute("""
             SELECT p.*, c.name as category_name, prv.name as provider_name,
                    CASE 
-                       WHEN p.fulfillment_type = 'API' THEN 999
+                       WHEN p.fulfillment_type = 'API' THEN COALESCE(p.api_stock, 0)
                        ELSE (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.is_sold = 0)
                    END as in_stock
             FROM products p
@@ -510,6 +817,16 @@ async def set_product_image(product_id: int, image_url: str):
 
 async def delete_product(product_id: int):
     async with get_db() as db:
+        cursor = await db.execute(
+            "SELECT name, fulfillment_type, provider_id, provider_product_id FROM products WHERE id = ?",
+            (product_id,)
+        )
+        row = await cursor.fetchone()
+        if row and row[1] == "API" and row[2] and row[3]:
+            await db.execute("""
+                INSERT OR IGNORE INTO excluded_provider_products (provider_id, provider_product_id, product_name)
+                VALUES (?, ?, ?)
+            """, (row[2], str(row[3]), row[0] or ""))
         await db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         await db.commit()
 
@@ -713,21 +1030,36 @@ async def fulfill_order_and_get_stock(order_id: str) -> dict:
             order_id=order_id
         )
         if not api_res.get("success"):
+            if api_res.get("error_code") == "insufficient_balance":
+                return {"success": False, "error": "Supplier wallet balance is too low (insufficient_balance). Please top up Qamify wallet!"}
             return {"success": False, "error": api_res.get("error", "Supplier purchase failed")}
             
         delivered_data = api_res["delivered_data"]
         prov_order_id = api_res.get("provider_order_id", "")
+        is_pending_delivery = api_res.get("status") == "pending"
+        new_prov_balance = api_res.get("new_balance")
         
         async with get_db() as db:
             now = datetime.now().isoformat()
+            new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
+            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            if is_pending_delivery and not delivered_data:
+                delivered_data = f"⏳ Order #{prov_order_id} is being processed by our supplier and will be delivered automatically shortly!"
             await db.execute("""
                 UPDATE orders SET 
+                    status = ?,
                     delivered_data = ?, 
                     provider_order_id = ?,
-                    admin_notes = 'Auto-fulfilled via Reseller API',
+                    admin_notes = ?,
                     updated_at = ?
                 WHERE order_id = ?
-            """, (delivered_data, prov_order_id, now, order_id))
+            """, (new_status, delivered_data, prov_order_id, note, now, order_id))
+            await db.execute("""
+                UPDATE products SET api_stock = CASE WHEN api_stock >= 999 THEN 999 ELSE MAX(0, api_stock - ?) END
+                WHERE id = ?
+            """, (qty, order["product_id"]))
+            if new_prov_balance is not None:
+                await db.execute("UPDATE providers SET balance = ?, updated_at = ? WHERE id = ?", (new_prov_balance, now, provider_id))
             await db.commit()
             
         return {
@@ -735,6 +1067,7 @@ async def fulfill_order_and_get_stock(order_id: str) -> dict:
             "delivered_data": delivered_data, 
             "provider_order_id": prov_order_id, 
             "is_api": True,
+            "is_pending": is_pending_delivery,
             "provider_name": provider.get("name")
         }
     else:
@@ -796,6 +1129,12 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
 
             delivered_data = api_res["delivered_data"]
             prov_order_id = api_res.get("provider_order_id", "")
+            is_pending_delivery = api_res.get("status") == "pending"
+            new_prov_balance = api_res.get("new_balance")
+            new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
+            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            if is_pending_delivery and not delivered_data:
+                delivered_data = f"⏳ Order #{prov_order_id} is being processed and will be delivered to your chat automatically!"
 
             # Deduct balance
             await db.execute("""
@@ -804,17 +1143,24 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
                 WHERE telegram_id = ?
             """, (order["amount"], telegram_id))
 
-            # Mark completed
+            # Mark completed or processing
             await db.execute("""
                 UPDATE orders SET 
-                    status = 'COMPLETED',
+                    status = ?,
                     binance_tx_id = 'WALLET_BALANCE',
                     delivered_data = ?,
                     provider_order_id = ?,
-                    admin_notes = 'Auto-fulfilled via Reseller API',
+                    admin_notes = ?,
                     updated_at = ?
                 WHERE order_id = ?
-            """, (delivered_data, prov_order_id, now, order_id))
+            """, (new_status, delivered_data, prov_order_id, note, now, order_id))
+
+            await db.execute("""
+                UPDATE products SET api_stock = CASE WHEN api_stock >= 999 THEN 999 ELSE MAX(0, api_stock - ?) END
+                WHERE id = ?
+            """, (qty, order["product_id"]))
+            if new_prov_balance is not None:
+                await db.execute("UPDATE providers SET balance = ?, updated_at = ? WHERE id = ?", (new_prov_balance, now, provider_id))
 
             await db.commit()
 
@@ -825,6 +1171,7 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
                 "delivered_data": delivered_data,
                 "amount": order["amount"],
                 "remaining_balance": new_balance,
+                "is_pending": is_pending_delivery,
                 "provider_name": provider.get("name")
             }
 
@@ -936,6 +1283,12 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
 
             delivered_data = api_res["delivered_data"]
             prov_order_id = api_res.get("provider_order_id", "")
+            is_pending_delivery = api_res.get("status") == "pending"
+            new_prov_balance = api_res.get("new_balance")
+            new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
+            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            if is_pending_delivery and not delivered_data:
+                delivered_data = f"⏳ Order #{prov_order_id} is being processed and will be delivered to your chat automatically!"
 
             # Deduct wallet balance
             await db.execute("""
@@ -944,11 +1297,18 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
                 WHERE telegram_id = ?
             """, (total_amount, telegram_id))
 
-            # Insert completed order
+            # Insert completed or processing order
             await db.execute("""
                 INSERT INTO orders (order_id, telegram_id, product_id, product_name, amount, quantity, status, binance_tx_id, delivered_data, provider_order_id, admin_notes, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', 'WALLET_BALANCE', ?, ?, 'Auto-fulfilled via Reseller API', ?)
-            """, (order_id, telegram_id, product["id"], prod_display_name, total_amount, quantity, delivered_data, prov_order_id, now))
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'WALLET_BALANCE', ?, ?, ?, ?)
+            """, (order_id, telegram_id, product["id"], prod_display_name, total_amount, quantity, new_status, delivered_data, prov_order_id, note, now))
+
+            await db.execute("""
+                UPDATE products SET api_stock = CASE WHEN api_stock >= 999 THEN 999 ELSE MAX(0, api_stock - ?) END
+                WHERE id = ?
+            """, (quantity, product["id"]))
+            if new_prov_balance is not None:
+                await db.execute("UPDATE providers SET balance = ?, updated_at = ? WHERE id = ?", (new_prov_balance, now, provider_id))
 
             await db.commit()
 
@@ -962,6 +1322,7 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
                 "delivered_data": delivered_data,
                 "quantity": quantity,
                 "provider_name": provider.get("name"),
+                "is_pending": is_pending_delivery,
                 "is_reseller_api": True
             }
 

@@ -1,13 +1,141 @@
 import logging
 import asyncio
-from typing import Dict, Any, Optional
+import re
+import uuid
+from typing import Dict, Any, Optional, List
 import aiohttp
 
 logger = logging.getLogger(__name__)
 
+def is_qamify_api(api_url: str) -> bool:
+    """Detects whether the configured supplier API URL is Qamify Reseller API."""
+    return "qamify.co" in (api_url or "").lower()
+
+def get_qamify_v1_base(api_url: str) -> str:
+    """Normalizes https://api.qamify.co or https://api.qamify.co/v1 -> https://api.qamify.co/v1"""
+    base = (api_url or "https://api.qamify.co").strip().rstrip("/")
+    if base.endswith("/v1"):
+        return base
+    return f"{base}/v1"
+
+def _infer_smart_category(name: str, product_type: str = "", subscription_type: str = "") -> str:
+    """Maps Qamify product names/types into clean store categories."""
+    low = f"{name} {product_type} {subscription_type}".lower()
+    if any(k in low for k in ["chatgpt", "gpt", "claude", "gemini", "perplexity", "cursor", "copilot", "midjourney", "grok", "openai", "anthropic", "ai", "poe", "elevenlabs", "runway", "kling", "suno", "muse", "bolt", "lovable"]):
+        return "AI Tools"
+    if any(k in low for k in ["canva", "adobe", "figma", "capcut", "envato", "freepik", "grammarly", "quillbot", "notion", "linear", "jetbrains", "github"]):
+        return "Design & Software"
+    if any(k in low for k in ["netflix", "spotify", "youtube", "prime", "disney", "crunchyroll", "hbo", "apple tv", "hulu", "iptv", "tidal", "deezer"]):
+        return "Streaming & Music"
+    if any(k in low for k in ["vpn", "nord", "surfshark", "express", "mullvad", "proton", "cyberghost", "hma", "pia"]):
+        return "VPN & Security"
+    if any(k in low for k in ["linkedin", "office", "365", "microsoft", "windows", "hotmail", "outlook", "gmail", "google one", "drive", "icloud", "duolingo", "coursera", "udemy", "tradingview", "telegram", "discord", "nitro"]):
+        return "Productivity & Accounts"
+    if product_type and product_type.strip():
+        return product_type.strip().replace("_", " ").title()
+    return "Digital Goods"
+
+def _extract_qamify_items(order_obj: dict) -> Optional[str]:
+    """Extracts delivered items[].content and instructions from a Qamify order object."""
+    items = order_obj.get("items") or []
+    lines = []
+    for idx, it in enumerate(items, 1):
+        if isinstance(it, dict):
+            content = it.get("content") or it.get("value") or it.get("key") or it.get("code")
+            if content:
+                lines.append(str(content).strip())
+        elif it:
+            lines.append(str(it).strip())
+
+    if not lines:
+        return None
+    if len(lines) == 1:
+        delivered = lines[0]
+    else:
+        delivered = "\n\n".join([f"📦 [Item #{i}]:\n{val}" for i, val in enumerate(lines, 1)])
+
+    instructions = (order_obj.get("instructions") or "").strip()
+    if instructions:
+        delivered += f"\n\n📋 Instructions:\n{instructions}"
+    return delivered
+
+def _parse_qamify_products(data: Any) -> List[Dict[str, Any]]:
+    """Parses Qamify GET /v1/products response with exact live stock and cent-accurate prices."""
+    raw_list = []
+    if isinstance(data, dict) and isinstance(data.get("products"), list):
+        raw_list = data["products"]
+    elif isinstance(data, list):
+        raw_list = data
+
+    normalized = []
+    for item in raw_list:
+        if not isinstance(item, dict):
+            continue
+        pid = item.get("id")
+        name = str(item.get("name") or "").strip()
+        if pid is None or not name:
+            continue
+
+        # Exact cent price calculation
+        price_val = 0.0
+        if item.get("unit_price_cents") is not None:
+            try:
+                price_val = round(int(item["unit_price_cents"]) / 100.0, 4)
+            except (ValueError, TypeError):
+                price_val = 0.0
+        elif item.get("unit_price") is not None:
+            try:
+                price_val = float(item["unit_price"])
+            except (ValueError, TypeError):
+                price_val = 0.0
+
+        # Live stock calculation per Qamify v1 docs
+        stock_known = item.get("stock_known", True)
+        stock_unlimited = bool(item.get("stock_unlimited", False))
+        if stock_known is False:
+            live_stock = 0
+        elif stock_unlimited:
+            live_stock = 999
+        else:
+            try:
+                live_stock = max(0, int(item.get("stock") or 0))
+            except (ValueError, TypeError):
+                live_stock = 0
+
+        delivery_type = str(item.get("delivery_type") or "auto").lower()
+        description = str(item.get("description") or "").strip()
+        instructions = str(item.get("instructions") or "").strip()
+        warranty_period = str(item.get("warranty_period") or "").strip()
+        if item.get("has_warranty") and warranty_period and warranty_period.lower() not in instructions.lower():
+            instructions = f"Warranty: {warranty_period}" + (f" | {instructions}" if instructions else "")
+
+        category = _infer_smart_category(
+            name,
+            str(item.get("product_type") or ""),
+            str(item.get("subscription_type") or "")
+        )
+
+        normalized.append({
+            "id": str(pid),
+            "name": name,
+            "price": price_val,
+            "stock": live_stock,
+            "stock_unlimited": stock_unlimited,
+            "stock_known": bool(stock_known),
+            "delivery_type": delivery_type,
+            "category": category,
+            "description": description,
+            "instructions": instructions,
+            "image_url": str(item.get("image_url") or item.get("image") or "").strip(),
+            "customer_input_fields": item.get("customer_input_fields") or [],
+            "min": int(item.get("min_qty") or 1),
+            "max": int(item.get("max_qty") or 0),
+        })
+    return normalized
+
 async def test_provider_connection(api_url: str, api_key: str, api_secret: str = "") -> Dict[str, Any]:
     """
-    Tests connection to a reseller/supplier API using standard digital store API format.
+    Tests connection to a reseller/supplier API (native Qamify v1 + generic digital store APIs).
     Checks connectivity and attempts to retrieve account balance or status.
     """
     base_url = api_url.strip().rstrip("/")
@@ -19,8 +147,47 @@ async def test_provider_connection(api_url: str, api_key: str, api_secret: str =
         "User-Agent": "FoxzenStore/2.0"
     }
 
+    # Native Qamify Reseller API v1 fast-path
+    if is_qamify_api(base_url):
+        v1 = get_qamify_v1_base(base_url)
+        timeout = aiohttp.ClientTimeout(total=12)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(f"{v1}/balance", headers=headers) as resp:
+                    data = await resp.json(content_type=None)
+                    if resp.status == 200 and isinstance(data, dict) and data.get("ok"):
+                        bal = round(int(data["balance_cents"]) / 100.0, 2) if data.get("balance_cents") is not None else _extract_balance(data)
+                        return {
+                            "success": True,
+                            "status_code": 200,
+                            "balance": bal,
+                            "message": f"Qamify API Connected! Wallet Balance: ${bal:.2f} USD" if bal is not None else "Qamify API Connected!",
+                            "data": data
+                        }
+                    elif resp.status in (401, 403):
+                        err_msg = (data.get("error") or {}).get("message") if isinstance(data, dict) else "Invalid API Key"
+                        return {
+                            "success": False,
+                            "status_code": resp.status,
+                            "message": f"Qamify Auth Error ({resp.status}): {err_msg}"
+                        }
+                    else:
+                        err_msg = (data.get("error") or {}).get("message") if isinstance(data, dict) else f"HTTP {resp.status}"
+                        return {
+                            "success": False,
+                            "status_code": resp.status,
+                            "message": f"Qamify API Error: {err_msg}"
+                        }
+        except Exception as e:
+            return {
+                "success": False,
+                "status_code": 0,
+                "message": f"Cannot reach Qamify API ({v1}): {e}"
+            }
+
     # Try common balance/status endpoints
     test_endpoints = [
+        f"{base_url}/v1/balance",
         f"{base_url}/balance",
         f"{base_url}/wallet",
         f"{base_url}/ping",
@@ -139,6 +306,37 @@ async def fetch_provider_products(provider: dict) -> Dict[str, Any]:
         "Content-Type": "application/json",
         "User-Agent": "FoxzenStore/2.0"
     }
+
+    # Native Qamify Reseller API v1 fast-path
+    if is_qamify_api(api_url):
+        v1 = get_qamify_v1_base(api_url)
+        timeout = aiohttp.ClientTimeout(total=20)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.get(f"{v1}/products", headers=headers) as resp:
+                    data = await resp.json(content_type=None)
+                    if resp.status == 200 and isinstance(data, dict) and data.get("ok"):
+                        products = _parse_qamify_products(data)
+                        return {
+                            "success": True,
+                            "products": products,
+                            "count": len(products),
+                            "endpoint": f"{v1}/products",
+                            "message": f"Loaded {len(products)} live products from Qamify!"
+                        }
+                    err_obj = data.get("error") if isinstance(data, dict) else {}
+                    err_msg = (err_obj.get("message") if isinstance(err_obj, dict) else str(err_obj)) or f"HTTP {resp.status}"
+                    return {
+                        "success": False,
+                        "error": f"Qamify API Error: {err_msg}",
+                        "products": []
+                    }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": f"Failed to fetch Qamify catalog: {e}",
+                "products": []
+            }
 
     timeout = aiohttp.ClientTimeout(total=15)
     async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -268,13 +466,24 @@ def _parse_product_list(data: Any) -> list:
                             except (ValueError, TypeError):
                                 pass
 
+                raw_stock = v.get("stock")
+                try:
+                    v_stock = max(0, int(raw_stock)) if raw_stock is not None else 999
+                except (ValueError, TypeError):
+                    v_stock = 999
+
                 normalized.append({
                     "id": v_id,
                     "name": display_title,
                     "price": v_price,
+                    "stock": v_stock,
+                    "delivery_type": str(item.get("delivery_type") or "auto").lower(),
                     "category": category,
+                    "description": str(item.get("description") or "").strip(),
+                    "instructions": str(item.get("instructions") or "").strip(),
+                    "image_url": str(item.get("image_url") or item.get("image") or "").strip(),
                     "min": 1,
-                    "max": v.get("stock") or 100
+                    "max": v_stock
                 })
             continue
 
@@ -283,21 +492,45 @@ def _parse_product_list(data: Any) -> list:
 
         # Extract wholesale price / rate
         price_val = 0.0
-        for p_key in ["rate", "price", "cost", "wholesale_price", "unit_price", "amount", "costFromPriceUsdt", "fromPriceUsdt", "fromPrice"]:
-            if p_key in item and item[p_key] is not None:
-                try:
-                    price_val = float(item[p_key])
-                    break
-                except (ValueError, TypeError):
-                    pass
+        if item.get("unit_price_cents") is not None:
+            try:
+                price_val = round(int(item["unit_price_cents"]) / 100.0, 4)
+            except (ValueError, TypeError):
+                pass
+        if price_val <= 0.0:
+            for p_key in ["unit_price", "rate", "price", "cost", "wholesale_price", "unit_price", "amount", "costFromPriceUsdt", "fromPriceUsdt", "fromPrice"]:
+                if p_key in item and item[p_key] is not None:
+                    try:
+                        price_val = float(item[p_key])
+                        break
+                    except (ValueError, TypeError):
+                        pass
+
+        # Extract live stock
+        if item.get("stock_unlimited"):
+            item_stock = 999
+        elif item.get("stock_known") is False:
+            item_stock = 0
+        elif item.get("stock") is not None:
+            try:
+                item_stock = max(0, int(item["stock"]))
+            except (ValueError, TypeError):
+                item_stock = 0
+        else:
+            item_stock = 999
 
         normalized.append({
             "id": item_id,
             "name": item_name,
             "price": price_val,
+            "stock": item_stock,
+            "delivery_type": str(item.get("delivery_type") or "auto").lower(),
             "category": category,
-            "min": item.get("min", 1),
-            "max": item.get("max", 100)
+            "description": str(item.get("description") or "").strip(),
+            "instructions": str(item.get("instructions") or "").strip(),
+            "image_url": str(item.get("image_url") or item.get("image") or "").strip(),
+            "min": item.get("min_qty") or item.get("min", 1),
+            "max": item.get("max_qty") or item.get("max", 100)
         })
 
     return normalized
@@ -314,18 +547,17 @@ def get_sample_provider_products() -> list:
         {"id": "107", "name": "Canva Pro Lifetime Invite", "price": 1.50, "category": "Design & Tools", "min": 1, "max": 10},
     ]
 
-async def order_from_provider(provider: dict, provider_product_id: str, quantity: int = 1, order_id: str = "") -> Dict[str, Any]:
+async def order_from_provider(
+    provider: dict,
+    provider_product_id: str,
+    quantity: int = 1,
+    order_id: str = "",
+    customer_inputs: Optional[Dict[str, str]] = None
+) -> Dict[str, Any]:
     """
     Places an order on the provider / seller API and returns delivered account credentials.
-    Standard Digital Goods API structure:
-      POST {api_url}/order or {api_url}/buy or {api_url}
-      Payload:
-        {
-          "api_key": "...",
-          "product_id": "...",
-          "quantity": N,
-          "order_id": "..."
-        }
+    Supports native Qamify Reseller API v1 (POST /v1/orders with product_id, qty, Idempotency-Key)
+    as well as generic digital goods / SMM reseller APIs.
     """
     api_url = provider.get("api_url", "").strip().rstrip("/")
     api_key = provider.get("api_key", "").strip()
@@ -333,13 +565,106 @@ async def order_from_provider(provider: dict, provider_product_id: str, quantity
     if not api_url or not api_key:
         return {"success": False, "error": "Provider API URL or API Key is missing."}
 
-    # Determine order endpoint
+    # Native Qamify Reseller API v1 Order Flow
+    if is_qamify_api(api_url):
+        v1 = get_qamify_v1_base(api_url)
+        clean_oid = re.sub(r"[^A-Za-z0-9_-]", "", str(order_id or uuid.uuid4().hex))
+        idem_key = f"foxzen-{clean_oid}" if len(f"foxzen-{clean_oid}") >= 8 else f"foxzen-{clean_oid}-{uuid.uuid4().hex[:8]}"
+        idem_key = idem_key[:120]
+
+        try:
+            pid_int = int(str(provider_product_id).strip())
+        except ValueError:
+            return {"success": False, "error": f"Invalid Qamify product_id: {provider_product_id}"}
+
+        body: Dict[str, Any] = {
+            "product_id": pid_int,
+            "qty": max(1, int(quantity))
+        }
+        if customer_inputs:
+            body["customer_inputs"] = customer_inputs
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "X-API-Key": api_key,
+            "Idempotency-Key": idem_key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "User-Agent": "FoxzenStore/2.0"
+        }
+
+        logger.info(f"Dispatching Qamify v1 order for product_id={pid_int}, qty={body['qty']}, idem={idem_key}")
+        timeout = aiohttp.ClientTimeout(total=30)
+        try:
+            async with aiohttp.ClientSession(timeout=timeout) as session:
+                async with session.post(f"{v1}/orders", json=body, headers=headers) as resp:
+                    text_response = await resp.text()
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception:
+                        data = {}
+
+                    if resp.status in (200, 201, 202) and isinstance(data, dict) and data.get("ok"):
+                        order_obj = data.get("order") or {}
+                        order_status = str(order_obj.get("status") or "completed").lower()
+                        provider_order_id = str(order_obj.get("code") or f"QAM-{order_id}")
+                        new_bal = round(int(data["balance_cents"]) / 100.0, 2) if data.get("balance_cents") is not None else _extract_balance(data)
+                        delivered_data = _extract_qamify_items(order_obj)
+
+                        if order_status == "completed" and delivered_data:
+                            return {
+                                "success": True,
+                                "status": "completed",
+                                "delivered_data": delivered_data,
+                                "provider_order_id": provider_order_id,
+                                "new_balance": new_bal,
+                                "raw_response": data
+                            }
+                        elif order_status in ("pending", "preorder"):
+                            return {
+                                "success": True,
+                                "status": "pending",
+                                "delivered_data": delivered_data or "",
+                                "provider_order_id": provider_order_id,
+                                "new_balance": new_bal,
+                                "raw_response": data
+                            }
+                        else:
+                            return {
+                                "success": True,
+                                "status": order_status,
+                                "delivered_data": delivered_data or f"Qamify Order Code: {provider_order_id}",
+                                "provider_order_id": provider_order_id,
+                                "new_balance": new_bal,
+                                "raw_response": data
+                            }
+
+                    # Error response from Qamify
+                    err_obj = data.get("error") if isinstance(data, dict) else {}
+                    err_code = err_obj.get("code", "") if isinstance(err_obj, dict) else ""
+                    err_msg = (err_obj.get("message") if isinstance(err_obj, dict) else None) or f"HTTP {resp.status}: {text_response[:140]}"
+                    logger.error(f"Qamify order failed ({resp.status}, {err_code}): {err_msg}")
+                    return {
+                        "success": False,
+                        "error_code": err_code,
+                        "error": str(err_msg),
+                        "status_code": resp.status,
+                        "raw": text_response[:300]
+                    }
+        except aiohttp.ClientConnectorError as e:
+            return {"success": False, "error": f"Cannot connect to Qamify API: {e}"}
+        except asyncio.TimeoutError:
+            return {"success": False, "error": "Qamify API timed out (30s)."}
+        except Exception as e:
+            logger.error(f"Unexpected Qamify API error: {e}", exc_info=True)
+            return {"success": False, "error": f"Qamify API error: {e}"}
+
+    # Determine order endpoint for generic providers
     if api_url.endswith("/orders") or api_url.endswith("/order"):
         order_endpoints = [api_url]
     else:
         order_endpoints = [f"{api_url}/orders", f"{api_url}/order", api_url]
 
-    import uuid
     idempotency_key = str(uuid.uuid4())
 
     headers = {
@@ -433,10 +758,52 @@ async def order_from_provider(provider: dict, provider_product_id: str, quantity
         logger.error(f"Unexpected error calling provider API: {e}", exc_info=True)
         return {"success": False, "error": f"API error: {str(e)}"}
 
+async def check_provider_order_status(provider: dict, provider_order_id: str) -> Dict[str, Any]:
+    """Polls Qamify GET /v1/orders/:code to check delivery status of pending orders."""
+    api_url = provider.get("api_url", "").strip().rstrip("/")
+    api_key = provider.get("api_key", "").strip()
+    if not api_url or not api_key or not provider_order_id:
+        return {"success": False, "error": "Missing provider credentials or order code."}
+
+    if not is_qamify_api(api_url):
+        return {"success": False, "error": "Status polling only needed for Qamify orders."}
+
+    v1 = get_qamify_v1_base(api_url)
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "X-API-Key": api_key,
+        "Accept": "application/json",
+        "User-Agent": "FoxzenStore/2.0"
+    }
+    try:
+        timeout = aiohttp.ClientTimeout(total=15)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(f"{v1}/orders/{provider_order_id}", headers=headers) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status == 200 and isinstance(data, dict) and data.get("ok"):
+                    order_obj = data.get("order") or {}
+                    status = str(order_obj.get("status") or "").lower()
+                    delivered = _extract_qamify_items(order_obj)
+                    return {
+                        "success": True,
+                        "status": status,
+                        "delivered_data": delivered,
+                        "delivery_error": order_obj.get("delivery_error") or "",
+                        "raw": data
+                    }
+                return {"success": False, "error": f"HTTP {resp.status}"}
+    except Exception as e:
+        return {"success": False, "error": str(e)}
+
 def _extract_balance(data: Any) -> Optional[float]:
     """Helper to extract balance from various JSON responses"""
     if not isinstance(data, dict):
         return None
+    if data.get("balance_cents") is not None:
+        try:
+            return round(int(data["balance_cents"]) / 100.0, 2)
+        except (ValueError, TypeError):
+            pass
     for key in ["balanceUsdt", "balance", "funds", "wallet", "current_balance", "credit", "account_balance"]:
         if key in data and data[key] is not None:
             try:
@@ -464,8 +831,10 @@ def _extract_delivered_data(data: Any, quantity: int = 1) -> Optional[str]:
         extracted_items = []
         for it in items:
             if isinstance(it, dict):
-                # Check for direct value / secret key / code
-                if it.get("value"):
+                # Check for direct content / value / secret key / code
+                if it.get("content"):
+                    extracted_items.append(str(it["content"]))
+                elif it.get("value"):
                     extracted_items.append(str(it["value"]))
                 elif it.get("secret") and isinstance(it["secret"], dict):
                     sec = it["secret"]

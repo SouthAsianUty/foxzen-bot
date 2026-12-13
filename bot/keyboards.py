@@ -222,7 +222,7 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
         price = float(p.get("price", 0.0))
         is_api = p.get("fulfillment_type") == "API"
         if in_stock > 0:
-            stock_badge = "⚡ Instant" if is_api else f"✅ {in_stock}"
+            stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"✅ {in_stock}"
             label = f"🛍️ {p['name']} • ${price:.2f} ({stock_badge})"
             btn_style = "success"
         else:

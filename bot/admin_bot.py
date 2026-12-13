@@ -31,6 +31,12 @@ from database import (
     get_category,
     add_stock_items,
     get_providers,
+    get_qamify_provider,
+    upsert_qamify_provider,
+    update_provider_sync_settings,
+    get_excluded_provider_products,
+    clear_excluded_provider_products,
+    sync_provider_catalog,
     get_all_users,
     get_user_profile,
     update_user_balance,
@@ -106,6 +112,9 @@ class AdminWhitelistMiddleware(BaseMiddleware):
 # --- Keyboards ---
 def admin_main_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="⚡ Qamify 1-Click Sync", callback_data="adm_qamify_menu")
+        ],
         [
             InlineKeyboardButton(text="📊 Live Analytics", callback_data="adm_stats"),
             InlineKeyboardButton(text="🛒 Recent Orders", callback_data="adm_orders")
@@ -611,6 +620,10 @@ class AdminProductImageState(StatesGroup):
 
 class AdminWelcomeBannerState(StatesGroup):
     waiting_for_banner = State()
+
+class AdminQamifyState(StatesGroup):
+    waiting_for_api_key = State()
+    waiting_for_margin = State()
 
 SUPPLIER_CATALOG_CACHE: dict[int, list[dict]] = {}
 
@@ -1181,7 +1194,8 @@ async def cb_view_all_prods(callback: CallbackQuery):
     buttons = []
     for p in page_items:
         mode_icon = "🔌" if p.get("fulfillment_type") == "API" else "📦"
-        stock_text = "API" if p.get("fulfillment_type") == "API" else f"{p.get('in_stock', 0)} left"
+        stock_num = int(p.get("in_stock", 0))
+        stock_text = "⚡ Unlim" if (p.get("fulfillment_type") == "API" and stock_num >= 999) else f"{stock_num} left"
         label = f"{mode_icon} #{p['id']} {p['name'][:18]} | ${p['price']} ({stock_text})"
         buttons.append([InlineKeyboardButton(text=label, callback_data=f"adm_prod_detail:{p['id']}")])
         
@@ -1208,8 +1222,12 @@ async def cb_prod_detail(callback: CallbackQuery):
         return
 
     is_api = prod.get("fulfillment_type") == "API"
-    type_str = "🔌 Supplier API (Instant Delivery)" if is_api else "📦 Local Stock (Uploaded Accounts)"
-    stock_str = "⚡ Unlimited / Live API Stock" if is_api else f"<b>{prod.get('in_stock', 0)}</b> items available"
+    type_str = "🔌 Supplier API (Instant Auto-Delivery)" if is_api else "📦 Local Stock (Uploaded Accounts)"
+    api_stk = int(prod.get("in_stock", 0))
+    if is_api:
+        stock_str = "⚡ Unlimited Live Stock" if api_stk >= 999 else (f"<b>{api_stk}</b> live in stock ✅" if api_stk > 0 else "<b>0</b> (Out of Stock ❌)")
+    else:
+        stock_str = f"<b>{api_stk}</b> items available"
     prov_str = f"\n🏢 <b>Supplier:</b> {prod.get('provider_name', 'N/A')} (ID: <code>{prod.get('provider_product_id', 'N/A')}</code>)\n💰 <b>Wholesale Cost:</b> ${prod.get('provider_price', 0.0):.2f} USDT" if is_api else ""
     
     has_img = bool(prod.get("image_url") and prod.get("image_url").strip())
@@ -1373,6 +1391,256 @@ async def process_welcome_banner_text(message: Message, state: FSMContext):
         )
         return
     await message.answer("⚠️ Please send a <b>photo</b>, or an <b>https:// image URL</b>, or type <code>/cancel</code>.", parse_mode=ParseMode.HTML)
+
+# --- Qamify 1-Click Bulk Import & Live Stock Sync ---
+async def render_qamify_panel():
+    q = await get_qamify_provider()
+    if not q:
+        text = (
+            "⚡ <b>Qamify Reseller 1-Click Sync</b>\n\n"
+            "Status: <b>Not Connected ❌</b>\n\n"
+            "Connect your <b>@Qamify_bot</b> Reseller API Key to:\n"
+            "• ⚡ Import ALL Qamify products in 1 click\n"
+            "• 🔄 Auto-sync live stock every 2 minutes\n"
+            "• 🚀 Instant auto-delivery from your Qamify wallet\n"
+            "• 🗑️ Any product you delete stays permanently removed!\n\n"
+            "👉 Tap <b>🔑 Connect Qamify API Key</b> below to start:"
+        )
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🔑 Connect Qamify API Key", callback_data="adm_qamify_set_key")],
+            [InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")]
+        ])
+        return text, kb
+
+    ex_list = await get_excluded_provider_products(q["id"])
+    ex_count = len(ex_list)
+    key_raw = q.get("api_key") or ""
+    masked = f"{key_raw[:8]}••••{key_raw[-4:]}" if len(key_raw) > 14 else "Configured"
+    bal = float(q.get("balance") or 0.0)
+    pct = float(q.get("markup_percent") if q.get("markup_percent") is not None else 25.0)
+    fix = float(q.get("markup_fixed") if q.get("markup_fixed") is not None else 0.0)
+    last_sync = (q.get("last_sync_at") or "Never")[:19].replace("T", " ")
+
+    text = (
+        "⚡ <b>Qamify Reseller 1-Click Sync</b>\n\n"
+        f"🔌 <b>Status:</b> Connected ✅\n"
+        f"🔑 <b>API Key:</b> <code>{masked}</code>\n"
+        f"💰 <b>Qamify Wallet:</b> <b>${bal:.2f} USD</b>\n"
+        f"📈 <b>Profit Margin:</b> <code>+{pct:.0f}%</code>" + (f" + <code>${fix:.2f}</code>" if fix > 0 else "") + "\n"
+        f"🔄 <b>Live Auto-Sync:</b> Active (Every 2 mins ✅)\n"
+        f"🕒 <b>Last Sync:</b> <code>{last_sync}</code>\n"
+        f"🗑️ <b>Removed/Excluded Items:</b> <code>{ex_count}</code>\n\n"
+        "<i>Note: Products deleted from Admin Bot or Web Panel will never be re-added during sync.</i>"
+    )
+    buttons = [
+        [InlineKeyboardButton(text="⚡ 1-Click Import ALL Products", callback_data="adm_qamify_sync_all")],
+        [InlineKeyboardButton(text="🔄 Sync Live Stock & Balance Now", callback_data="adm_qamify_sync_stock")],
+        [
+            InlineKeyboardButton(text="📈 Set Profit Margin", callback_data="adm_qamify_set_margin"),
+            InlineKeyboardButton(text="🔑 Update API Key", callback_data="adm_qamify_set_key")
+        ],
+        [InlineKeyboardButton(text="📦 Manage / Delete Products", callback_data="adm_view_all_prods:0")]
+    ]
+    if ex_count > 0:
+        buttons.append([InlineKeyboardButton(text=f"♻️ Restore Removed Products ({ex_count})", callback_data="adm_qamify_restore_ex")])
+    buttons.append([InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")])
+    return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+
+@admin_router.message(Command("qamify"))
+@admin_router.message(F.text == "/qamify")
+async def cmd_admin_qamify(message: Message, state: FSMContext):
+    await state.clear()
+    text, kb = await render_qamify_panel()
+    await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+@admin_router.callback_query(F.data == "adm_qamify_menu")
+async def cb_admin_qamify_menu(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    text, kb = await render_qamify_panel()
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await callback.answer()
+
+@admin_router.callback_query(F.data == "adm_qamify_set_key")
+async def cb_qamify_set_key(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(AdminQamifyState.waiting_for_api_key)
+    text = (
+        "🔑 <b>Connect Qamify Reseller API Key</b>\n\n"
+        "Apna Qamify Reseller API Key yahan paste karke bhejein (starts with <code>qamify_...</code> or <code>rk_...</code>).\n\n"
+        "<i>(Aapko ye key @Qamify_bot ➔ Reseller API ya qamify.co/api se milegi.)</i>\n\n"
+        "Cancel karne ke liye <code>/cancel</code> likhein."
+    )
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Cancel", callback_data="adm_qamify_menu")]]),
+        parse_mode=ParseMode.HTML
+    )
+    await callback.answer()
+
+@admin_router.message(AdminQamifyState.waiting_for_api_key, F.text)
+async def process_qamify_api_key(message: Message, state: FSMContext):
+    raw_key = message.text.strip()
+    if raw_key.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_qamify_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+
+    await state.clear()
+    wait_msg = await message.answer("⏳ Testing Qamify API Key & checking wallet balance...", parse_mode=ParseMode.HTML)
+    from reseller_api import test_provider_connection
+    test_res = await test_provider_connection("https://api.qamify.co", raw_key)
+    if not test_res.get("success"):
+        await wait_msg.edit_text(
+            f"❌ <b>Qamify API Key Rejected!</b>\n\n"
+            f"Error: <code>{test_res.get('message', 'Invalid Key')}</code>\n\n"
+            f"Please double-check your key from qamify.co/api and try again.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🔑 Try Again", callback_data="adm_qamify_set_key")],
+                [InlineKeyboardButton(text="🔙 Back", callback_data="adm_qamify_menu")]
+            ]),
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    q = await get_qamify_provider()
+    pct = float(q.get("markup_percent") if q and q.get("markup_percent") is not None else 25.0)
+    fix = float(q.get("markup_fixed") if q and q.get("markup_fixed") is not None else 0.0)
+    pid = await upsert_qamify_provider(api_key=raw_key, api_url="https://api.qamify.co", markup_percent=pct, markup_fixed=fix, auto_sync=1)
+    if test_res.get("balance") is not None:
+        from database import update_provider_balance
+        await update_provider_balance(pid, test_res["balance"])
+
+    text, kb = await render_qamify_panel()
+    await wait_msg.edit_text(
+        f"✅ <b>Qamify Connected Successfully!</b> ({test_res.get('message')})\n\n" + text,
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.callback_query(F.data == "adm_qamify_sync_all")
+async def cb_qamify_sync_all(callback: CallbackQuery):
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Connect Qamify API Key first!", show_alert=True)
+        return
+    await callback.answer("⚡ Importing all Qamify products & syncing live stock...")
+    await callback.message.edit_text("⏳ <b>Syncing all Qamify products & live stock...</b>\nPlease wait a few seconds...", parse_mode=ParseMode.HTML)
+
+    res = await sync_provider_catalog(q["id"], import_new=True)
+    if not res.get("success"):
+        await callback.message.edit_text(
+            f"❌ <b>Sync Failed</b>\n\nError: <code>{res.get('error', 'Unknown error')}</code>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Back", callback_data="adm_qamify_menu")]]),
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    bal_str = f"${res['balance']:.2f} USD" if res.get("balance") is not None else "N/A"
+    summary = (
+        "🎉 <b>Qamify 1-Click Sync Complete!</b>\n\n"
+        f"🆕 <b>New Products Imported:</b> <code>{res['imported']}</code>\n"
+        f"🔄 <b>Existing Live Stock Updated:</b> <code>{res['updated']}</code>\n"
+        f"❌ <b>Marked Out of Stock:</b> <code>{res['out_of_stock']}</code>\n"
+        f"🗑️ <b>Your Removed Items Skipped:</b> <code>{res['skipped_excluded']}</code>\n"
+        f"💰 <b>Qamify Wallet Balance:</b> <b>{bal_str}</b>\n\n"
+        "<i>Ab saare products @foxzen_bot me live dikh rahe hain aur har 2 min me live stock auto-sync hoga!</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="📦 View / Delete Products", callback_data="adm_view_all_prods:0")],
+        [InlineKeyboardButton(text="🔙 Back to Qamify Panel", callback_data="adm_qamify_menu")]
+    ])
+    await callback.message.edit_text(summary, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+@admin_router.callback_query(F.data == "adm_qamify_sync_stock")
+async def cb_qamify_sync_stock(callback: CallbackQuery):
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Connect Qamify API Key first!", show_alert=True)
+        return
+    await callback.answer("🔄 Refreshing live stock...")
+    res = await sync_provider_catalog(q["id"], import_new=False)
+    if not res.get("success"):
+        await callback.answer(f"Sync Error: {res.get('error', '')[:120]}", show_alert=True)
+        return
+    text, kb = await render_qamify_panel()
+    header = f"✅ <b>Live Stock Synced!</b> (Updated: {res['updated']}, OOS: {res['out_of_stock']})\n\n"
+    try:
+        await callback.message.edit_text(header + text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        pass
+
+@admin_router.callback_query(F.data == "adm_qamify_set_margin")
+async def cb_qamify_set_margin(callback: CallbackQuery, state: FSMContext):
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Connect Qamify API Key first!", show_alert=True)
+        return
+    await state.set_state(AdminQamifyState.waiting_for_margin)
+    text = (
+        "📈 <b>Set Qamify Profit Margin</b>\n\n"
+        "Choose a quick margin preset below, OR type a custom percentage number (e.g. <code>30</code> for +30%):\n\n"
+        "<i>New margin applies to newly imported products & you can also reprice existing products!</i>"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="+15%", callback_data="adm_qmargin:15"),
+            InlineKeyboardButton(text="+25%", callback_data="adm_qmargin:25"),
+            InlineKeyboardButton(text="+35%", callback_data="adm_qmargin:35"),
+            InlineKeyboardButton(text="+50%", callback_data="adm_qmargin:50")
+        ],
+        [InlineKeyboardButton(text="🔙 Cancel", callback_data="adm_qamify_menu")]
+    ])
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await callback.answer()
+
+@admin_router.callback_query(F.data.startswith("adm_qmargin:"))
+async def cb_qamify_margin_preset(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Provider not found!", show_alert=True)
+        return
+    pct = float(callback.data.replace("adm_qmargin:", ""))
+    await update_provider_sync_settings(q["id"], markup_percent=pct, markup_fixed=float(q.get("markup_fixed") or 0.0), auto_sync=1)
+    await sync_provider_catalog(q["id"], import_new=False, markup_percent=pct, reprice_existing=True)
+    await callback.answer(f"✅ Margin set to +{pct:.0f}% & prices updated!", show_alert=True)
+    text, kb = await render_qamify_panel()
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+@admin_router.message(AdminQamifyState.waiting_for_margin, F.text)
+async def process_qamify_margin_text(message: Message, state: FSMContext):
+    raw = message.text.strip().replace("%", "")
+    if raw.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_qamify_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    try:
+        pct = max(0.0, float(raw))
+    except ValueError:
+        await message.answer("⚠️ Please send a valid percentage number like <code>25</code> or <code>40</code>.", parse_mode=ParseMode.HTML)
+        return
+    await state.clear()
+    q = await get_qamify_provider()
+    if q:
+        await update_provider_sync_settings(q["id"], markup_percent=pct, markup_fixed=float(q.get("markup_fixed") or 0.0), auto_sync=1)
+        await sync_provider_catalog(q["id"], import_new=False, markup_percent=pct, reprice_existing=True)
+    text, kb = await render_qamify_panel()
+    await message.answer(f"✅ <b>Profit Margin updated to +{pct:.0f}%</b> (all synced product prices updated)!\n\n" + text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+@admin_router.callback_query(F.data == "adm_qamify_restore_ex")
+async def cb_qamify_restore_excluded(callback: CallbackQuery):
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Provider not found!", show_alert=True)
+        return
+    cnt = await clear_excluded_provider_products(q["id"])
+    await callback.answer(f"♻️ Restored {cnt} removed products! Tap 1-Click Import ALL to re-add them.", show_alert=True)
+    text, kb = await render_qamify_panel()
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 @admin_router.callback_query(F.data.startswith("adm_del_prod_confirm:"))
 async def cb_del_prod_confirm(callback: CallbackQuery):
