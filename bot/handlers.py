@@ -2,7 +2,9 @@ import random
 import logging
 import os
 import html
+import json
 from pathlib import Path
+import httpx
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, URLInputFile
 from aiogram.filters import CommandStart, Command
@@ -231,6 +233,217 @@ async def deliver_order_to_user(message_or_query, order: dict, stock_data: str, 
     except Exception as e:
         logger.error(f"Error sending delivery to user {user_id}: {e}")
 
+def _parse_membership_parts(raw_membership: str) -> tuple[str, str]:
+    """Returns (tier_title, discount_suffix) like ('🥉 Bronze', ' · 0% off')"""
+    raw = (raw_membership or "🥉 Bronze").strip()
+    if "·" in raw:
+        parts = raw.split("·", 1)
+        return parts[0].strip(), f" · {parts[1].strip()}"
+    if "Gold" in raw:
+        return "🥇 Gold", " · 5% off"
+    if "Silver" in raw:
+        return "🥈 Silver", " · 2% off"
+    return "🥉 Bronze", " · 0% off"
+
+def build_welcome_rich_blocks(
+    user_id: int,
+    bot_username: str,
+    profile: dict,
+    website_link: str,
+    banner_media: str = None
+) -> list[dict]:
+    """Builds Telegram Bot API 10.1+ Rich Message blocks with native bordered/striped table."""
+    username_display = f"@{profile['username']}" if profile.get("username") else "None"
+    first_name = profile.get("first_name") or "User"
+    uid = profile.get("telegram_id") or user_id
+    tier_title, tier_discount = _parse_membership_parts(profile.get("membership"))
+    balance = float(profile.get("balance") or 0.0)
+    total_spent = float(profile.get("total_spent") or 0.0)
+    ref_link = f"https://t.me/{bot_username}?start=ref_{uid}"
+
+    def _cell(rich_text, align="left", valign="middle"):
+        return {"text": rich_text, "align": align, "valign": valign}
+
+    blocks = []
+    if banner_media:
+        blocks.append({
+            "type": "photo",
+            "photo": {
+                "type": "photo",
+                "media": banner_media
+            }
+        })
+
+    blocks.append({
+        "type": "paragraph",
+        "text": [
+            "👋 Welcome back, ",
+            {"type": "bold", "text": first_name}
+        ]
+    })
+
+    blocks.append({
+        "type": "table",
+        "is_bordered": True,
+        "is_striped": True,
+        "cells": [
+            [
+                _cell("🏷️ Username"),
+                _cell({"type": "code", "text": username_display})
+            ],
+            [
+                _cell("👤 User ID"),
+                _cell({"type": "code", "text": str(uid)})
+            ],
+            [
+                _cell("🎖️ Membership"),
+                _cell([
+                    {"type": "bold", "text": tier_title},
+                    tier_discount
+                ])
+            ],
+            [
+                _cell({"type": "bold", "text": "👛 Balance"}),
+                _cell({"type": "bold", "text": {"type": "code", "text": f"${balance:.2f}"}})
+            ],
+            [
+                _cell("🪙 Total spent"),
+                _cell({"type": "code", "text": f"${total_spent:.2f}"})
+            ]
+        ]
+    })
+
+    blocks.append({
+        "type": "paragraph",
+        "text": "Tap any value to copy it."
+    })
+
+    blocks.append({
+        "type": "buttons",
+        "align": "center",
+        "buttons": [
+            {
+                "text": "📋 Copy invite link",
+                "copy_text": {"text": ref_link}
+            },
+            {
+                "text": "🌐 Open Foxzen.co",
+                "url": website_link,
+                "style": "success"
+            }
+        ]
+    })
+
+    blocks.append({
+        "type": "paragraph",
+        "text": "🚀 Pick an option below to get started"
+    })
+
+    return blocks
+
+async def _call_send_rich_message(
+    bot_token: str,
+    chat_id: int,
+    blocks: list[dict],
+    reply_markup: InlineKeyboardMarkup,
+    local_file_path: str = None
+) -> bool:
+    """Calls Telegram Bot API sendRichMessage directly (supports local multipart photo upload)."""
+    api_url = f"https://api.telegram.org/bot{bot_token}/sendRichMessage"
+    rich_payload = {"blocks": blocks}
+    markup_dict = reply_markup.model_dump(exclude_none=True)
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if local_file_path and os.path.exists(local_file_path):
+                with open(local_file_path, "rb") as f:
+                    resp = await client.post(
+                        api_url,
+                        data={
+                            "chat_id": str(chat_id),
+                            "rich_message": json.dumps(rich_payload),
+                            "reply_markup": json.dumps(markup_dict)
+                        },
+                        files={"banner_img": (os.path.basename(local_file_path), f, "image/jpeg")}
+                    )
+            else:
+                resp = await client.post(
+                    api_url,
+                    json={
+                        "chat_id": chat_id,
+                        "rich_message": rich_payload,
+                        "reply_markup": markup_dict
+                    }
+                )
+            data = resp.json()
+            if resp.status_code == 200 and data.get("ok"):
+                return True
+            logger.warning(f"sendRichMessage failed ({resp.status_code}): {data}")
+            return False
+    except Exception as e:
+        logger.warning(f"sendRichMessage exception: {e}")
+        return False
+
+async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str):
+    """Sends the native Qamify-style Rich Message welcome card with bordered table & banner."""
+    profile = await get_user_profile(user_id)
+    channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
+    website_link = await get_setting("website_url", "https://foxzen.co") or "https://foxzen.co"
+    banner = await get_welcome_banner()
+
+    rich_kb = main_inline_menu(
+        user_id=user_id,
+        bot_username=bot_username,
+        channel_url=channel_link,
+        website_url=website_link,
+        include_top_links=False
+    )
+
+    # Attempt 1: Native Rich Message with Banner Photo + Bordered/Striped Table + Inline Pill Buttons
+    local_file = None
+    banner_media = None
+    if banner:
+        if isinstance(banner, str) and os.path.exists(banner):
+            local_file = banner
+            banner_media = "attach://banner_img"
+        else:
+            banner_media = banner
+
+    blocks = build_welcome_rich_blocks(user_id, bot_username, profile, website_link, banner_media=banner_media)
+    if await _call_send_rich_message(bot.token, chat_id, blocks, rich_kb, local_file_path=local_file):
+        return
+
+    # Attempt 2: Retry Rich Message with local default banner or without photo block (if custom URL failed)
+    if banner_media is not None:
+        default_local = Path(__file__).resolve().parent.parent / "foxzen_banner.jpg"
+        if default_local.exists() and str(default_local) != local_file:
+            retry_blocks = build_welcome_rich_blocks(user_id, bot_username, profile, website_link, banner_media="attach://banner_img")
+            if await _call_send_rich_message(bot.token, chat_id, retry_blocks, rich_kb, local_file_path=str(default_local)):
+                return
+        no_photo_blocks = build_welcome_rich_blocks(user_id, bot_username, profile, website_link, banner_media=None)
+        if await _call_send_rich_message(bot.token, chat_id, no_photo_blocks, rich_kb, local_file_path=None):
+            return
+
+    # Attempt 3: Standard photo/text fallback
+    welcome_text = await build_welcome_text(user_id, bot_username, profile=profile)
+    fallback_kb = main_inline_menu(
+        user_id=user_id,
+        bot_username=bot_username,
+        channel_url=channel_link,
+        website_url=website_link,
+        include_top_links=True
+    )
+    if banner:
+        try:
+            if isinstance(banner, str) and os.path.exists(banner):
+                await bot.send_photo(chat_id=chat_id, photo=FSInputFile(banner), caption=welcome_text, reply_markup=fallback_kb, parse_mode="HTML")
+            else:
+                await bot.send_photo(chat_id=chat_id, photo=banner, caption=welcome_text, reply_markup=fallback_kb, parse_mode="HTML")
+            return
+        except Exception as e:
+            logger.warning(f"Fallback send_photo failed: {e}")
+    await bot.send_message(chat_id=chat_id, text=welcome_text, reply_markup=fallback_kb, parse_mode="HTML")
+
 # --- /start Command (with Referral support) ---
 @router.message(CommandStart())
 async def handle_start(message: Message, state: FSMContext):
@@ -250,31 +463,7 @@ async def handle_start(message: Message, state: FSMContext):
     
     bot_info = await message.bot.get_me()
     bot_username = bot_info.username or BOT_USERNAME
-    
-    profile = await get_user_profile(user.id)
-    welcome_text = await build_welcome_text(user.id, bot_username, profile=profile)
-    channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
-    website_link = await get_setting("website_url", "https://foxzen.co") or "https://foxzen.co"
-    kb = main_inline_menu(user_id=user.id, bot_username=bot_username, channel_url=channel_link, website_url=website_link)
-
-    banner = await get_welcome_banner()
-    if banner:
-        try:
-            if isinstance(banner, str) and (banner.startswith("http://") or banner.startswith("https://")):
-                await message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            elif isinstance(banner, str) and os.path.exists(banner):
-                await message.answer_photo(photo=FSInputFile(banner), caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            else:
-                await message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            return
-        except Exception as e:
-            logger.warning(f"Error sending welcome banner photo: {e}")
-
-    await message.answer(
-        text=welcome_text,
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
+    await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 # --- Reply Keyboard Text & Command Triggers ---
 @router.message(Command("shop"))
@@ -412,31 +601,11 @@ async def cb_home(callback: CallbackQuery, state: FSMContext):
     await state.clear()
     bot_info = await callback.bot.get_me()
     bot_username = bot_info.username or BOT_USERNAME
-    profile = await get_user_profile(callback.from_user.id)
-    welcome_text = await build_welcome_text(callback.from_user.id, bot_username, profile=profile)
-    channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
-    website_link = await get_setting("website_url", "https://foxzen.co") or "https://foxzen.co"
-    kb = main_inline_menu(user_id=callback.from_user.id, bot_username=bot_username, channel_url=channel_link, website_url=website_link)
-    
-    banner = await get_welcome_banner()
-    if banner:
-        try:
-            await callback.message.delete()
-        except Exception:
-            pass
-        try:
-            if isinstance(banner, str) and (banner.startswith("http://") or banner.startswith("https://")):
-                await callback.message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            elif isinstance(banner, str) and os.path.exists(banner):
-                await callback.message.answer_photo(photo=FSInputFile(banner), caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            else:
-                await callback.message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            await callback.answer()
-            return
-        except Exception as e:
-            logger.warning(f"Error sending welcome banner photo in cb_home: {e}")
-            
-    await send_or_edit_message(callback.message, welcome_text, reply_markup=kb)
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+    await send_welcome_screen(callback.bot, callback.message.chat.id, callback.from_user.id, bot_username)
     await callback.answer()
 
 @router.callback_query(F.data == "nav_products")
@@ -513,8 +682,9 @@ async def cb_freebies(callback: CallbackQuery):
     bot_username = bot_info.username or BOT_USERNAME
     support_link = await get_setting("support_link", "@foxzen_Digital")
     text = await render_referral_store_text(callback.from_user.id, bot_username)
-    await callback.message.edit_text(
-        text=text,
+    await send_or_edit_message(
+        callback.message,
+        text,
         reply_markup=referral_keyboard(callback.from_user.id, bot_username, support_link)
     )
     await callback.answer()
@@ -534,7 +704,7 @@ async def cb_profile(callback: CallbackQuery):
         f"💸 Referral Earnings: <b>${profile['referral_earnings']:.2f} USDT</b>\n"
         f"📅 Registered: <b>{profile['joined_at'][:10] if profile['joined_at'] else 'Recent'}</b>"
     )
-    await callback.message.edit_text(text, reply_markup=profile_keyboard())
+    await send_or_edit_message(callback.message, text, reply_markup=profile_keyboard())
     await callback.answer()
 
 @router.callback_query(F.data == "nav_referral")
@@ -543,8 +713,9 @@ async def cb_referral(callback: CallbackQuery):
     bot_username = bot_info.username or BOT_USERNAME
     support_link = await get_setting("support_link", "@admin")
     text = await render_referral_store_text(callback.from_user.id, bot_username)
-    await callback.message.edit_text(
-        text=text,
+    await send_or_edit_message(
+        callback.message,
+        text,
         reply_markup=referral_keyboard(callback.from_user.id, bot_username, support_link)
     )
     await callback.answer()
@@ -562,7 +733,7 @@ async def cb_claim_surfshark(callback: CallbackQuery):
             f"Please message support with your User Code <code>{profile['telegram_id']}</code> to claim your account:\n"
             f"👉 <b>Support:</b> {support_link}"
         )
-        await callback.message.edit_text(msg, reply_markup=support_keyboard(support_link))
+        await send_or_edit_message(callback.message, msg, reply_markup=support_keyboard(support_link))
         await callback.answer("🎉 Reward Unlocked!", show_alert=True)
         
         await notify_admin(
@@ -586,7 +757,7 @@ async def cb_support(callback: CallbackQuery):
         f"Our support team is ready to help: <b>{support_link}</b>\n\n"
         "👉 Tap the button below to message our support directly:"
     )
-    await callback.message.edit_text(text, reply_markup=support_keyboard(support_link))
+    await send_or_edit_message(callback.message, text, reply_markup=support_keyboard(support_link))
     await callback.answer()
 
 @router.callback_query(F.data == "nav_help")
@@ -603,7 +774,7 @@ async def cb_help(callback: CallbackQuery):
         "<b>4️⃣ Warranty & Replacement:</b>\n"
         "All accounts include warranty coverage. If you ever have questions, contact 🎧 <b>Support</b>."
     )
-    await callback.message.edit_text(text, reply_markup=back_to_home_keyboard())
+    await send_or_edit_message(callback.message, text, reply_markup=back_to_home_keyboard())
     await callback.answer()
 
 @router.message(Command("channel"))
@@ -634,7 +805,7 @@ async def cb_reseller(callback: CallbackQuery):
         f"💼 <b>Management Contact:</b> {support_link}\n\n"
         "👉 Tap below to join our official reseller channel:"
     )
-    await callback.message.edit_text(text, reply_markup=reseller_keyboard())
+    await send_or_edit_message(callback.message, text, reply_markup=reseller_keyboard())
     await callback.answer()
 
 @router.callback_query(F.data == "nav_clearchat")
@@ -647,31 +818,7 @@ async def cb_clearchat(callback: CallbackQuery, state: FSMContext):
     
     bot_info = await callback.bot.get_me()
     bot_username = bot_info.username or BOT_USERNAME
-    profile = await get_user_profile(callback.from_user.id)
-    welcome_text = await build_welcome_text(callback.from_user.id, bot_username, profile=profile)
-    channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
-    website_link = await get_setting("website_url", "https://foxzen.co") or "https://foxzen.co"
-    kb = main_inline_menu(user_id=callback.from_user.id, bot_username=bot_username, channel_url=channel_link, website_url=website_link)
-    
-    banner = await get_welcome_banner()
-    if banner:
-        try:
-            if isinstance(banner, str) and (banner.startswith("http://") or banner.startswith("https://")):
-                await callback.message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            elif isinstance(banner, str) and os.path.exists(banner):
-                await callback.message.answer_photo(photo=FSInputFile(banner), caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            else:
-                await callback.message.answer_photo(photo=banner, caption=welcome_text, reply_markup=kb, parse_mode="HTML")
-            await callback.answer("Chat refreshed!")
-            return
-        except Exception:
-            pass
-            
-    await callback.message.answer(
-        text=welcome_text,
-        reply_markup=kb,
-        parse_mode="HTML"
-    )
+    await send_welcome_screen(callback.bot, callback.message.chat.id, callback.from_user.id, bot_username)
     await callback.answer("Chat refreshed!")
 
 @router.callback_query(F.data == "nav_vendor")
@@ -1435,7 +1582,8 @@ async def handle_txid_input(message: Message, state: FSMContext):
 async def cb_my_orders(callback: CallbackQuery):
     orders = await get_user_orders(callback.from_user.id, status="COMPLETED")
     if not orders:
-        await callback.message.edit_text(
+        await send_or_edit_message(
+            callback.message,
             "📦 <b>Purchase History</b>\n\n"
             "You haven't made any completed purchases yet.\n"
             "Browse our shop to purchase products with instant delivery!",
@@ -1444,7 +1592,8 @@ async def cb_my_orders(callback: CallbackQuery):
         await callback.answer()
         return
 
-    await callback.message.edit_text(
+    await send_or_edit_message(
+        callback.message,
         "📦 <b>Your Purchase History:</b>\nTap any completed order below to view product details and credentials:",
         reply_markup=my_orders_keyboard(orders)
     )

@@ -9,18 +9,20 @@ def main_reply_keyboard():
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
 
-def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", channel_url: str = None, website_url: str = None, trials_url: str = None):
+def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", channel_url: str = None, website_url: str = None, trials_url: str = None, include_top_links: bool = True):
     """Sleek colourful Qamify-style start menu matching user uploaded screenshot"""
     target_channel = channel_url or trials_url or "https://t.me/Foxzenreseller"
     site_url = website_url or "https://foxzen.co"
     ref_link = f"https://t.me/{bot_username}?start=ref_{user_id}" if user_id else f"https://t.me/{bot_username}"
     
-    keyboard = [
-        # Top Row matching Image 1: [ 📋 Copy invite link ] [ 🌐 Open Foxzen.co ]
-        [
+    keyboard = []
+    if include_top_links:
+        # Fallback top row when inline RichBlockButtons aren't embedded inside the message
+        keyboard.append([
             InlineKeyboardButton(text="📋 Copy invite link", copy_text=CopyTextButton(text=ref_link)),
             InlineKeyboardButton(text="🌐 Open Foxzen.co", url=site_url)
-        ],
+        ])
+    keyboard.extend([
         # Full width Green button: [ 🛍️ BUY ON WEBSITE ↗ ]
         [
             InlineKeyboardButton(text="🛍️ BUY ON WEBSITE ↗", url=site_url, style="success")
@@ -45,7 +47,7 @@ def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", chan
         [
             InlineKeyboardButton(text="💎 Become Our Vendor", callback_data="nav_vendor", style="primary")
         ]
-    ]
+    ])
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
 
 def wallet_keyboard():
