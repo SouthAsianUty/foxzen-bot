@@ -1,5 +1,7 @@
 import logging
 import asyncio
+import uuid
+from pathlib import Path
 from typing import Optional
 from aiogram import Bot, Dispatcher, Router, F, BaseMiddleware
 from aiogram.enums import ParseMode
@@ -17,7 +19,7 @@ from aiogram.types import (
     BotCommandScopeDefault
 )
 
-from config import ADMIN_BOT_TOKEN, ADMIN_TELEGRAM_ID
+from config import ADMIN_BOT_TOKEN, ADMIN_TELEGRAM_ID, BASE_DIR, DATA_DIR
 from database import (
     get_dashboard_stats,
     get_all_orders,
@@ -133,9 +135,10 @@ def admin_main_menu_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="💳 Binance Pay API", callback_data="adm_binance_menu"),
-            InlineKeyboardButton(text="🖼️ Set Welcome Banner", callback_data="adm_set_welcome_banner")
+            InlineKeyboardButton(text="🖼️ Welcome Banner", callback_data="adm_set_welcome_banner")
         ],
         [
+            InlineKeyboardButton(text="🎨 Brand Product Banners", callback_data="adm_brand_banners"),
             InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_refresh")
         ]
     ])
@@ -695,6 +698,9 @@ class AdminAddProviderState(StatesGroup):
     waiting_for_api_key = State()
     waiting_for_api_secret = State()
     waiting_for_margin = State()
+
+class AdminBrandBannerState(StatesGroup):
+    waiting_for_photo = State()
 
 SUPPLIER_CATALOG_CACHE: dict[int, list[dict]] = {}
 
@@ -1355,20 +1361,29 @@ async def cb_admin_set_img(callback: CallbackQuery, state: FSMContext):
     await callback.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode=ParseMode.HTML)
     await callback.answer()
 
+async def _save_admin_photo_to_disk(bot: Bot, photo_obj, prefix: str = "img") -> str:
+    """Downloads a photo sent to @foxzenadmin_bot into persistent uploads dir so @foxzen_bot & Web Dashboard can both use it."""
+    uploads_dir = (Path(DATA_DIR) / "uploads") if DATA_DIR else (BASE_DIR / "uploads")
+    uploads_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"{prefix}_{uuid.uuid4().hex[:10]}.jpg"
+    dest = uploads_dir / fname
+    await bot.download(photo_obj, destination=str(dest))
+    return f"/uploads/{fname}"
+
 @admin_router.message(AdminProductImageState.waiting_for_image, F.photo)
 async def process_product_image_photo(message: Message, state: FSMContext):
     data = await state.get_data()
     pid = data.get("product_id")
     await state.clear()
     
-    photo_file_id = message.photo[-1].file_id
-    await set_product_image(pid, photo_file_id)
+    saved_path = await _save_admin_photo_to_disk(message.bot, message.photo[-1], prefix=f"prod_{pid}")
+    await set_product_image(pid, saved_path)
     prod = await get_product(pid)
     
     await message.answer(
         f"✅ <b>Product Banner Updated Successfully!</b>\n\n"
         f"Photo saved for <b>{prod['name'] if prod else f'Product #{pid}'}</b>.\n"
-        f"Ab customer bot me is product par ye banner photo dikhegi!",
+        f"Ab customer bot (@foxzen_bot) aur Web Panel dono par ye banner photo dikhegi!",
         parse_mode=ParseMode.HTML
     )
 
@@ -1433,8 +1448,8 @@ async def cmd_remove_welcome_banner(message: Message, state: FSMContext):
 @admin_router.message(AdminWelcomeBannerState.waiting_for_banner, F.photo)
 async def process_welcome_banner_photo(message: Message, state: FSMContext):
     await state.clear()
-    photo_file_id = message.photo[-1].file_id
-    await update_settings({"welcome_banner_url": photo_file_id})
+    saved_path = await _save_admin_photo_to_disk(message.bot, message.photo[-1], prefix="welcome")
+    await update_settings({"welcome_banner_url": saved_path})
     await message.answer(
         "✅ <b>Welcome Banner Photo Saved Successfully!</b>\n\n"
         "Ab customers ko <code>/start</code> aur Main Menu par ye nayi photo dikhegi! 🎉",
@@ -1907,6 +1922,129 @@ async def cb_qamify_restore_excluded(callback: CallbackQuery):
     await callback.answer(f"♻️ Restored {cnt} removed products! Tap 1-Click Import ALL to re-add them.", show_alert=True)
     text, kb = await render_qamify_panel()
     await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+# --- Brand Banners Management (1 Photo applies to ALL plans of a brand like ChatGPT, Claude, etc.) ---
+POPULAR_BRAND_BANNERS = [
+    ("chatgpt", "🤖 ChatGPT"),
+    ("claude", "🧠 Claude API"),
+    ("codex", "⚡ Codex API"),
+    ("muse", "⭐ Muse AI"),
+    ("capcut", "🖤 CapCut"),
+    ("canva", "🎨 Canva"),
+    ("prime", "🍓 Prime Video"),
+    ("autodesk", "📐 Autodesk"),
+    ("nordvpn", "🔒 NordVPN"),
+    ("expressvpn", "🛡️ ExpressVPN"),
+    ("surfshark", "🦈 Surfshark"),
+    ("proton", "🔐 Proton VPN"),
+    ("spotify", "🎵 Spotify"),
+    ("netflix", "🎬 Netflix"),
+    ("youtube", "▶️ YouTube"),
+    ("gemini", "✨ Gemini"),
+    ("grok", "🚀 Grok"),
+    ("notion", "📝 Notion"),
+    ("office", "✴️ Office 365"),
+    ("linkedin", "💼 LinkedIn"),
+]
+
+async def render_brand_banners_menu():
+    text = (
+        "🎨 <b>Brand Product Banners (Qamify Style)</b>\n\n"
+        "Har brand aur product par automatic sleek high-res poster chalta hai.\n"
+        "Agar aap apna custom banner/photo lagana chahte hain (jaise 1 ChatGPT photo jo sabhi ChatGPT plans par dikhe), toh neeche brand select karein:\n\n"
+        "<i>✅ = Custom Photo Set | 🎨 = Auto Poster</i>"
+    )
+    buttons = []
+    row = []
+    for slug, label in POPULAR_BRAND_BANNERS:
+        val = (await get_setting(f"brand_banner_{slug}", "")).strip()
+        badge = " ✅" if val else ""
+        row.append(InlineKeyboardButton(text=f"{label}{badge}", callback_data=f"adm_set_bb:{slug}"))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")])
+    return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+
+@admin_router.message(Command("brandbanners"))
+@admin_router.message(F.text == "/brandbanners")
+async def cmd_admin_brand_banners(message: Message, state: FSMContext):
+    await state.clear()
+    text, kb = await render_brand_banners_menu()
+    await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+@admin_router.callback_query(F.data == "adm_brand_banners")
+async def cb_admin_brand_banners(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    text, kb = await render_brand_banners_menu()
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    await callback.answer()
+
+@admin_router.callback_query(F.data.startswith("adm_set_bb:"))
+async def cb_admin_set_brand_banner(callback: CallbackQuery, state: FSMContext):
+    slug = callback.data.replace("adm_set_bb:", "").strip()
+    label = dict(POPULAR_BRAND_BANNERS).get(slug, slug.title())
+    await state.set_state(AdminBrandBannerState.waiting_for_photo)
+    await state.update_data(brand_slug=slug, brand_label=label)
+    text = (
+        f"🖼️ <b>Set Custom Banner for {label}</b>\n\n"
+        "1. 📸 <b>Direct Photo bhejein:</b> Is chat me koi bhi photo send karein.\n"
+        "2. 🔗 <b>Image URL bhejein:</b> Direct https:// link paste karein.\n"
+        "3. 🗑️ <b>Auto Poster par reset:</b> <code>/remove</code> likhein.\n"
+        "4. ❌ <b>Cancel:</b> <code>/cancel</code> likhein.\n\n"
+        f"<i>Ye banner {label} folder aur uske saare plans par automatically dikhega!</i>"
+    )
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Cancel", callback_data="adm_brand_banners")]]),
+        parse_mode=ParseMode.HTML
+    )
+    await callback.answer()
+
+@admin_router.message(AdminBrandBannerState.waiting_for_photo, F.photo)
+async def process_brand_banner_photo(message: Message, state: FSMContext):
+    data = await state.get_data()
+    slug = data.get("brand_slug")
+    label = data.get("brand_label", slug)
+    await state.clear()
+    saved_path = await _save_admin_photo_to_disk(message.bot, message.photo[-1], prefix=f"brand_{slug}")
+    await update_settings({f"brand_banner_{slug}": saved_path})
+    text, kb = await render_brand_banners_menu()
+    await message.answer(
+        f"✅ <b>Custom Photo Saved for {label}!</b>\nAb {label} aur uske saare plans par ye photo dikhegi! 🎉\n\n" + text,
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.message(AdminBrandBannerState.waiting_for_photo, F.text)
+async def process_brand_banner_text(message: Message, state: FSMContext):
+    raw = message.text.strip()
+    data = await state.get_data()
+    slug = data.get("brand_slug")
+    label = data.get("brand_label", slug)
+    if raw.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_brand_banners_menu()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    if raw.lower() == "/remove":
+        await state.clear()
+        await update_settings({f"brand_banner_{slug}": ""})
+        text, kb = await render_brand_banners_menu()
+        await message.answer(f"✅ <b>{label} reset to Auto Qamify-Style Poster!</b>\n\n" + text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    if raw.startswith("http://") or raw.startswith("https://"):
+        await state.clear()
+        await update_settings({f"brand_banner_{slug}": raw})
+        text, kb = await render_brand_banners_menu()
+        await message.answer(f"✅ <b>Image URL Saved for {label}!</b>\n\n" + text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    await message.answer("⚠️ Send a <b>photo</b>, an <b>https:// URL</b>, <code>/remove</code>, or <code>/cancel</code>.", parse_mode=ParseMode.HTML)
 
 @admin_router.callback_query(F.data.startswith("adm_del_prod_confirm:"))
 async def cb_del_prod_confirm(callback: CallbackQuery):

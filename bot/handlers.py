@@ -76,55 +76,101 @@ class OrderState(StatesGroup):
 
 BOT_USERNAME = "foxzen_bot"
 
-DEFAULT_BRAND_BANNERS = {
-    "nordvpn": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/NordVPN_Logo_2020.svg/1024px-NordVPN_Logo_2020.svg.png",
-    "vpn": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/NordVPN_Logo_2020.svg/1024px-NordVPN_Logo_2020.svg.png",
-    "chatgpt": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/ChatGPT_logo.svg/1024px-ChatGPT_logo.svg.png",
-    "gpt": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/04/ChatGPT_logo.svg/1024px-ChatGPT_logo.svg.png",
-    "openai": "https://upload.wikimedia.org/wikipedia/commons/thumb/4/4d/OpenAI_Logo.svg/1024px-OpenAI_Logo.svg.png",
-    "canva": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/08/Canva_icon_2021.svg/1024px-Canva_icon_2021.svg.png",
-    "netflix": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/08/Netflix_2015_logo.svg/1024px-Netflix_2015_logo.svg.png",
-    "spotify": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/19/Spotify_logo_without_text.svg/1024px-Spotify_logo_without_text.svg.png",
-    "youtube": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/ef/Youtube_logo.png/1024px-Youtube_logo.png",
-    "prime": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/11/Amazon_Prime_Video_logo.svg/1024px-Amazon_Prime_Video_logo.svg.png",
-    "telegram": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/82/Telegram_logo.svg/1024px-Telegram_logo.svg.png",
-    "nitro": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/06/Discord_Nitro_Logo.svg/1024px-Discord_Nitro_Logo.svg.png",
-    "discord": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/06/Discord_Nitro_Logo.svg/1024px-Discord_Nitro_Logo.svg.png",
-    "office": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5f/Microsoft_Office_logo_%282019%E2%80%93present%29.svg/1024px-Microsoft_Office_logo_%282019%E2%80%93present%29.svg.png",
-    "microsoft": "https://upload.wikimedia.org/wikipedia/commons/thumb/9/96/Microsoft_logo_%282012%29.svg/1024px-Microsoft_logo_%282012%29.svg.png",
-    "365": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5f/Microsoft_Office_logo_%282019%E2%80%93present%29.svg/1024px-Microsoft_Office_logo_%282019%E2%80%93present%29.svg.png",
-    "capcut": "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a0/Capcut_logo.svg/1024px-Capcut_logo.svg.png",
-    "gemini": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8a/Google_Gemini_logo.svg/1024px-Google_Gemini_logo.svg.png",
-    "google": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/Google_2015_logo.svg/1024px-Google_2015_logo.svg.png",
-    "claude": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/78/Anthropic_logo.svg/1024px-Anthropic_logo.svg.png",
-    "duolingo": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/55/Duolingo_logo.svg/1024px-Duolingo_logo.svg.png",
-    "linkedin": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/ca/LinkedIn_logo_initials.png/1024px-LinkedIn_logo_initials.png",
-    "crunchyroll": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/08/Crunchyroll_Logo.png/1024px-Crunchyroll_Logo.png",
-    "apple": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fa/Apple_logo_black.svg/1024px-Apple_logo_black.svg.png",
-    "hotmail": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/df/Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg/1024px-Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg.png",
-    "outlook": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/df/Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg/1024px-Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg.png",
-    "mail": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/df/Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg/1024px-Microsoft_Office_Outlook_%282018%E2%80%93present%29.svg.png",
-    "adobe": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8d/Adobe_Corporate_Logo.png/1024px-Adobe_Corporate_Logo.png",
-    "tradingview": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/TradingView_Logo.svg/1024px-TradingView_Logo.svg.png",
-    "copilot": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2a/Microsoft_Copilot_Icon.svg/1024px-Microsoft_Copilot_Icon.svg.png",
-    "muse": "https://upload.wikimedia.org/wikipedia/commons/thumb/8/8a/Google_Gemini_logo.svg/1024px-Google_Gemini_logo.svg.png"
-}
+DEFAULT_BRAND_BANNERS = {}
 
-def get_product_banner(product: dict):
-    img = product.get("image_url")
-    if img and img.strip():
-        return img.strip()
-    
-    name_lower = product.get("name", "").lower()
-    for kw, banner_url in DEFAULT_BRAND_BANNERS.items():
-        if kw in name_lower:
-            return banner_url
-            
-    local_logo = Path(__file__).resolve().parent.parent / "logo.jpg"
-    if local_logo.exists():
-        return str(local_logo)
-        
+def _resolve_local_upload(img_ref: str) -> str:
+    """Converts '/uploads/<file>' web upload paths into actual disk path."""
+    if not img_ref:
+        return ""
+    ref = img_ref.strip()
+    if ref.startswith("/uploads/"):
+        from config import BASE_DIR, DATA_DIR
+        fname = ref.replace("/uploads/", "", 1).lstrip("/")
+        base = (Path(DATA_DIR) / "uploads") if DATA_DIR else (BASE_DIR / "uploads")
+        disk_path = base / fname
+        if disk_path.exists():
+            return str(disk_path)
+    return ref
+
+async def resolve_product_banner(product: dict):
+    """
+    Priority order for product banner (100% reliable, zero broken Wikimedia URLs):
+    1. Product's own custom photo (Telegram file_id, Web uploaded file, or custom URL)
+    2. Custom Brand Banner set via Admin Bot (/brandbanners)
+    3. Auto-generated sleek Qamify-style PNG poster (local file)
+    4. Default Foxzen banner fallback
+    """
+    img = (product.get("image_url") or "").strip()
+    if img:
+        return _resolve_local_upload(img)
+
+    slug, _ = detect_product_brand(product.get("name", ""))
+    if slug:
+        brand_custom = (await get_setting(f"brand_banner_{slug}", "")).strip()
+        if brand_custom:
+            return _resolve_local_upload(brand_custom)
+
+    try:
+        from banner_gen import generate_product_banner
+        generated = generate_product_banner(product, brand_slug=slug)
+        if generated and os.path.exists(generated):
+            return generated
+    except Exception as e:
+        logger.warning(f"Product banner generator fallback: {e}")
+
+    for fname in ("foxzen_banner.jpg", "logo.jpg"):
+        p_path = Path(__file__).resolve().parent.parent / fname
+        if p_path.exists():
+            return str(p_path)
     return None
+
+async def resolve_brand_banner(slug: str, title: str, plans_count: int, min_price: float):
+    """Resolves custom brand banner or auto-generated sleek Qamify-style Brand poster."""
+    brand_custom = (await get_setting(f"brand_banner_{slug}", "")).strip()
+    if brand_custom:
+        return _resolve_local_upload(brand_custom)
+
+    try:
+        from banner_gen import generate_brand_banner
+        generated = generate_brand_banner(slug, title, plans_count, min_price)
+        if generated and os.path.exists(generated):
+            return generated
+    except Exception as e:
+        logger.warning(f"Brand banner generator fallback: {e}")
+
+    for fname in ("foxzen_banner.jpg", "logo.jpg"):
+        p_path = Path(__file__).resolve().parent.parent / fname
+        if p_path.exists():
+            return str(p_path)
+    return None
+
+async def send_photo_card(callback: CallbackQuery, banner: str, caption: str, reply_markup: InlineKeyboardMarkup):
+    """Sends a photo banner card safely, replacing previous message with automatic text fallback."""
+    if banner:
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        try:
+            if isinstance(banner, str) and (banner.startswith("http://") or banner.startswith("https://")):
+                await callback.message.answer_photo(photo=banner, caption=caption, reply_markup=reply_markup, parse_mode="HTML")
+            elif isinstance(banner, str) and os.path.exists(banner):
+                await callback.message.answer_photo(photo=FSInputFile(banner), caption=caption, reply_markup=reply_markup, parse_mode="HTML")
+            else:
+                await callback.message.answer_photo(photo=banner, caption=caption, reply_markup=reply_markup, parse_mode="HTML")
+            return True
+        except Exception as e:
+            logger.warning(f"Failed to send banner photo ({banner[:60]}), trying fallback: {e}")
+            # Try local fallback banner before plain text
+            fallback_img = Path(__file__).resolve().parent.parent / "foxzen_banner.jpg"
+            if fallback_img.exists() and str(fallback_img) != banner:
+                try:
+                    await callback.message.answer_photo(photo=FSInputFile(str(fallback_img)), caption=caption, reply_markup=reply_markup, parse_mode="HTML")
+                    return True
+                except Exception:
+                    pass
+    await send_or_edit_message(callback.message, caption, reply_markup=reply_markup)
+    return False
 
 def format_qamify_product_caption(p: dict) -> str:
     in_stock = int(p.get("in_stock", 0))
@@ -170,7 +216,7 @@ async def send_or_edit_message(message: Message, text: str, reply_markup: Inline
 async def get_welcome_banner():
     custom_banner = await get_setting("welcome_banner_url")
     if custom_banner and custom_banner.strip():
-        return custom_banner.strip()
+        return _resolve_local_upload(custom_banner.strip())
     
     local_banner = Path(__file__).resolve().parent.parent / "foxzen_banner.jpg"
     if local_banner.exists():
@@ -943,7 +989,8 @@ async def cb_brand_plans(callback: CallbackQuery):
         f"⚡ <b>{len(plans)}</b> live plans available · <i>Instant Auto-Delivery</i>\n\n"
         "👇 <i>Choose a plan below to view details & purchase:</i>"
     )
-    await send_or_edit_message(callback.message, text, reply_markup=brand_plans_keyboard(plans))
+    banner = await resolve_brand_banner(slug, grp["title"], len(plans), grp["min_price"])
+    await send_photo_card(callback, banner, text, brand_plans_keyboard(plans))
     await callback.answer()
 
 @router.callback_query(F.data.startswith("prod_"))
@@ -969,27 +1016,8 @@ async def cb_product_detail(callback: CallbackQuery):
         if slug in bmap:
             back_cb = f"brand_{slug}"
     kb = product_detail_keyboard(p, back_callback=back_cb)
-    banner = get_product_banner(p)
-    
-    if banner:
-        try:
-            await callback.message.delete()
-        except Exception:
-            pass
-            
-        try:
-            if isinstance(banner, str) and (banner.startswith("http://") or banner.startswith("https://")):
-                await callback.message.answer_photo(photo=banner, caption=caption, reply_markup=kb, parse_mode="HTML")
-            elif isinstance(banner, str) and os.path.exists(banner):
-                await callback.message.answer_photo(photo=FSInputFile(banner), caption=caption, reply_markup=kb, parse_mode="HTML")
-            else:
-                await callback.message.answer_photo(photo=banner, caption=caption, reply_markup=kb, parse_mode="HTML")
-            await callback.answer()
-            return
-        except Exception as e:
-            logger.warning(f"Failed to send product photo banner, falling back to text: {e}")
-            
-    await send_or_edit_message(callback.message, caption, reply_markup=kb)
+    banner = await resolve_product_banner(p)
+    await send_photo_card(callback, banner, caption, kb)
     await callback.answer()
 
 @router.callback_query(F.data.startswith("out_of_stock_"))

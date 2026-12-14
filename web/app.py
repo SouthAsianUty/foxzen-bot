@@ -1,11 +1,13 @@
 import asyncio
+import os
+import uuid
 from pathlib import Path
-from fastapi import FastAPI, Request, Form, Depends, HTTPException, status
+from fastapi import FastAPI, Request, Form, Depends, HTTPException, status, UploadFile, File
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from config import BASE_DIR, ADMIN_USERNAME
+from config import BASE_DIR, ADMIN_USERNAME, DATA_DIR
 from database import (
     get_db,
     verify_password,
@@ -69,6 +71,27 @@ templates_dir = BASE_DIR / "web" / "templates"
 templates = Jinja2Templates(directory=str(templates_dir))
 static_dir = BASE_DIR / "web" / "static"
 web_app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+# Persistent uploads folder (survives Railway redeploys when /data volume is mounted)
+uploads_dir = (Path(DATA_DIR) / "uploads") if DATA_DIR else (BASE_DIR / "uploads")
+uploads_dir.mkdir(parents=True, exist_ok=True)
+web_app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
+
+async def _save_uploaded_image(image_file: UploadFile) -> str:
+    """Saves an uploaded image file to persistent uploads_dir and returns '/uploads/<filename>'."""
+    if not image_file or not image_file.filename:
+        return ""
+    content = await image_file.read()
+    if not content:
+        return ""
+    ext = Path(image_file.filename).suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp", ".gif"):
+        ext = ".jpg"
+    fname = f"prod_{uuid.uuid4().hex[:12]}{ext}"
+    out_path = uploads_dir / fname
+    with open(out_path, "wb") as f:
+        f.write(content)
+    return f"/uploads/{fname}"
 
 # --- Public Auth Routes ---
 @web_app.get("/login", response_class=HTMLResponse)
@@ -142,6 +165,7 @@ async def create_product_action(
     price: float = Form(...),
     category_id: str = Form(None),
     image_url: str = Form(""),
+    image_file: UploadFile = File(None),
     description: str = Form(""),
     delivery_instructions: str = Form(""),
     fulfillment_type: str = Form("LOCAL"),
@@ -152,13 +176,15 @@ async def create_product_action(
 ):
     cat_id = int(category_id) if category_id and category_id.isdigit() else None
     prov_id = int(provider_id) if provider_id and provider_id.isdigit() else None
+    uploaded_path = await _save_uploaded_image(image_file)
+    final_img = uploaded_path or image_url.strip()
     await add_product(
         category_id=cat_id,
         name=name.strip(),
         description=description.strip(),
         price=price,
         delivery_instructions=delivery_instructions.strip(),
-        image_url=image_url.strip(),
+        image_url=final_img,
         fulfillment_type=fulfillment_type,
         provider_id=prov_id,
         provider_product_id=provider_product_id.strip() if provider_product_id else None,
@@ -173,6 +199,7 @@ async def edit_product_action(
     price: float = Form(...),
     category_id: str = Form(None),
     image_url: str = Form(""),
+    image_file: UploadFile = File(None),
     description: str = Form(""),
     delivery_instructions: str = Form(""),
     is_active: str = Form("0"),
@@ -185,6 +212,8 @@ async def edit_product_action(
     cat_id = int(category_id) if category_id and category_id.isdigit() else None
     prov_id = int(provider_id) if provider_id and provider_id.isdigit() else None
     active_val = 1 if is_active == "1" else 0
+    uploaded_path = await _save_uploaded_image(image_file)
+    final_img = uploaded_path or image_url.strip()
     await update_product(
         product_id=product_id,
         category_id=cat_id,
@@ -193,7 +222,7 @@ async def edit_product_action(
         price=price,
         delivery_instructions=delivery_instructions.strip(),
         is_active=active_val,
-        image_url=image_url.strip(),
+        image_url=final_img,
         fulfillment_type=fulfillment_type,
         provider_id=prov_id,
         provider_product_id=provider_product_id.strip() if provider_product_id else None,
