@@ -47,6 +47,10 @@ from bot.keyboards import (
     shop_menu_keyboard,
     categories_keyboard,
     products_keyboard,
+    grouped_shop_keyboard,
+    brand_plans_keyboard,
+    group_products_by_brand,
+    detect_product_brand,
     product_detail_keyboard,
     order_actions_keyboard,
     wallet_deposit_keyboard,
@@ -469,8 +473,8 @@ async def handle_start(message: Message, state: FSMContext):
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 async def render_all_products_view(page: int = 0):
-    """Shows ONLY live in-stock products directly on 1 page (out-of-stock auto-hidden).
-    Auto-heals by syncing Qamify/active providers on-demand if catalog hasn't imported yet.
+    """Shows ONLY live in-stock products on 1 single page, grouped by brand like @Qamify_bot
+    (e.g. tapping ChatGPT or Claude API shows all its plans; single-plan products open directly).
     """
     products = await get_products(active_only=True, in_stock_only=True)
     if not products:
@@ -490,9 +494,9 @@ async def render_all_products_view(page: int = 0):
     text = (
         "🛍️ <b>Foxzen Digital Shop</b>\n"
         f"⚡ <b>{len(products)}</b> live products in stock · <i>Instant Auto-Delivery</i>\n\n"
-        "👇 <i>Tap any product below to view live stock & buy instantly:</i>"
+        "👇 <i>Tap any brand (e.g. ChatGPT, Claude) to see all its plans, or tap any product to buy instantly:</i>"
     )
-    return text, products_keyboard(products, page=page, page_prefix="shop_page_")
+    return text, grouped_shop_keyboard(products)
 
 # --- Reply Keyboard Text & Command Triggers ---
 @router.message(Command("shop"))
@@ -921,6 +925,27 @@ async def cb_category_filter(callback: CallbackQuery):
     await send_or_edit_message(callback.message, text, reply_markup=products_keyboard(products, category_name=cat_name))
     await callback.answer()
 
+@router.callback_query(F.data.startswith("brand_"))
+async def cb_brand_plans(callback: CallbackQuery):
+    slug = callback.data.replace("brand_", "").strip()
+    products = await get_products(active_only=True, in_stock_only=True)
+    _, _, brand_map = group_products_by_brand(products)
+    grp = brand_map.get(slug)
+    if not grp or not grp.get("items"):
+        await callback.answer("Products updated — returning to shop!", show_alert=False)
+        text, kb = await render_all_products_view(page=0)
+        await send_or_edit_message(callback.message, text, reply_markup=kb)
+        return
+
+    plans = grp["items"]
+    text = (
+        f"<b>{html.escape(grp['title'])}</b>\n"
+        f"⚡ <b>{len(plans)}</b> live plans available · <i>Instant Auto-Delivery</i>\n\n"
+        "👇 <i>Choose a plan below to view details & purchase:</i>"
+    )
+    await send_or_edit_message(callback.message, text, reply_markup=brand_plans_keyboard(plans))
+    await callback.answer()
+
 @router.callback_query(F.data.startswith("prod_"))
 async def cb_product_detail(callback: CallbackQuery):
     p_id = int(callback.data.replace("prod_", ""))
@@ -935,7 +960,15 @@ async def cb_product_detail(callback: CallbackQuery):
         return
     
     caption = format_qamify_product_caption(p)
-    kb = product_detail_keyboard(p)
+    # If this product belongs to a multi-plan brand, Back returns to that brand's plans list
+    back_cb = "nav_products"
+    slug, _ = detect_product_brand(p.get("name", ""))
+    if slug:
+        all_live = await get_products(active_only=True, in_stock_only=True)
+        _, _, bmap = group_products_by_brand(all_live)
+        if slug in bmap:
+            back_cb = f"brand_{slug}"
+    kb = product_detail_keyboard(p, back_callback=back_cb)
     banner = get_product_banner(p)
     
     if banner:

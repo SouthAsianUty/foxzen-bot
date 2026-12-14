@@ -31,8 +31,12 @@ from database import (
     get_category,
     add_stock_items,
     get_providers,
+    get_provider,
+    add_provider,
+    delete_provider,
     get_qamify_provider,
     upsert_qamify_provider,
+    update_provider_balance,
     update_provider_sync_settings,
     get_excluded_provider_products,
     clear_excluded_provider_products,
@@ -402,58 +406,118 @@ async def cb_admin_reject_order(callback: CallbackQuery):
     callback.data = f"adm_ord_{oid}"
     await cb_admin_order_detail(callback)
 
-# --- 3. Supplier Balance ---
+# --- 3. Supplier APIs & Balances (Qamify + Any Custom Reseller API with Base URL) ---
+async def render_suppliers_panel():
+    providers = await get_providers()
+    if not providers:
+        text = (
+            "🔌 <b>Reseller & Supplier APIs</b>\n\n"
+            "No external supplier connected yet.\n\n"
+            "👉 Tap <b>➕ Add New Reseller API</b> below to connect ANY supplier (asks for Name, Base URL, API Key & Profit Margin)!"
+        )
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="➕ Add New Reseller API (Base URL)", callback_data="adm_add_provider_start")],
+            [InlineKeyboardButton(text="⚡ Qamify 1-Click Panel", callback_data="adm_qamify_menu")],
+            [InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")]
+        ])
+        return text, kb
+
+    text = "🔌 <b>Connected Reseller APIs & Live Balances</b>\n\n"
+    buttons = []
+    for p in providers:
+        bal = await check_provider_balance(p)
+        if bal is not None:
+            await update_provider_balance(p["id"], bal)
+        elif p.get("balance") is not None:
+            bal = float(p["balance"])
+        bal_str = f"<b>${bal:.2f} USD</b>" if bal is not None else "<i>Unavailable / Error</i>"
+        margin_pct = float(p.get("markup_percent") if p.get("markup_percent") is not None else 25.0)
+        text += (
+            f"🏢 <b>#{p['id']} {p['name']}</b>\n"
+            f"🌐 <b>Base URL:</b> <code>{p['api_url']}</code>\n"
+            f"💰 <b>Wallet Balance:</b> {bal_str} | 📈 Margin: <code>+{margin_pct:.0f}%</code>\n"
+            f"⚡ <b>Status:</b> {'Active ✅' if p['is_active'] else 'Disabled ⏸️'}\n\n"
+        )
+        short_name = p["name"][:14]
+        buttons.append([
+            InlineKeyboardButton(text=f"⚡ Sync All ({short_name})", callback_data=f"adm_prv_sync_all:{p['id']}"),
+            InlineKeyboardButton(text="🔄 Stock", callback_data=f"adm_prv_sync_stock:{p['id']}"),
+            InlineKeyboardButton(text="🗑️", callback_data=f"adm_prv_del:{p['id']}")
+        ])
+
+    buttons.append([InlineKeyboardButton(text="➕ Add New Reseller API (Base URL)", callback_data="adm_add_provider_start")])
+    buttons.append([
+        InlineKeyboardButton(text="⚡ Qamify Panel", callback_data="adm_qamify_menu"),
+        InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_supplier")
+    ])
+    buttons.append([InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")])
+    return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+
 @admin_router.message(Command("supplier"))
 @admin_router.message(F.text == "/supplier")
 async def cmd_admin_supplier_msg(message: Message):
-    providers = await get_providers()
-    if not providers:
-        text = "🔌 <b>Supplier APIs</b>\n\nNo external supplier connected yet. Connect one in Web Admin Dashboard."
-        await message.answer(text, reply_markup=admin_back_keyboard(), parse_mode=ParseMode.HTML)
-        return
-
-    text = "🔌 <b>Connected Suppliers & Balances</b>\n\n"
-    for p in providers:
-        bal = await check_provider_balance(p)
-        bal_str = f"<b>${bal:.2f} USDT</b>" if bal is not None else "<i>Unavailable / Error</i>"
-        text += (
-            f"🏢 <b>{p['name']}</b>\n"
-            f"💰 <b>Wallet Balance:</b> {bal_str}\n"
-            f"🌐 <b>API URL:</b> <code>{p['api_url']}</code>\n"
-            f"⚡ <b>Status:</b> {'Active ✅' if p['is_active'] else 'Disabled ⏸️'}\n\n"
-        )
-
-    buttons = [
-        [InlineKeyboardButton(text="🔄 Re-Check Balance", callback_data="adm_supplier")],
-        [InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")]
-    ]
-    await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode=ParseMode.HTML)
+    text, kb = await render_suppliers_panel()
+    await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 @admin_router.callback_query(F.data == "adm_supplier")
-async def cb_admin_supplier(callback: CallbackQuery):
-    await callback.answer("Checking supplier balance...")
-    providers = await get_providers()
-    if not providers:
-        text = "🔌 <b>Supplier APIs</b>\n\nNo external supplier connected yet. Connect one in Web Admin Dashboard."
-        await callback.message.edit_text(text, reply_markup=admin_back_keyboard(), parse_mode=ParseMode.HTML)
-        return
+async def cb_admin_supplier(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await callback.answer("Checking suppliers & balances...")
+    text, kb = await render_suppliers_panel()
+    try:
+        await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        await callback.message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
-    text = "🔌 <b>Connected Suppliers & Balances</b>\n\n"
-    for p in providers:
-        bal = await check_provider_balance(p)
-        bal_str = f"<b>${bal:.2f} USDT</b>" if bal is not None else "<i>Unavailable / Error</i>"
-        text += (
-            f"🏢 <b>{p['name']}</b>\n"
-            f"💰 <b>Wallet Balance:</b> {bal_str}\n"
-            f"🌐 <b>API URL:</b> <code>{p['api_url']}</code>\n"
-            f"⚡ <b>Status:</b> {'Active ✅' if p['is_active'] else 'Disabled ⏸️'}\n\n"
+@admin_router.callback_query(F.data.startswith("adm_prv_sync_all:"))
+async def cb_prv_sync_all(callback: CallbackQuery):
+    pid = int(callback.data.replace("adm_prv_sync_all:", ""))
+    await callback.answer("⚡ Importing all products & syncing live stock...")
+    await callback.message.edit_text("⏳ <b>Importing products & syncing live stock...</b>", parse_mode=ParseMode.HTML)
+    res = await sync_provider_catalog(pid, import_new=True)
+    if not res.get("success"):
+        await callback.message.edit_text(
+            f"❌ <b>Sync Failed!</b>\nError: <code>{res.get('error', 'Unknown error')}</code>",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Back to Suppliers", callback_data="adm_supplier")]]),
+            parse_mode=ParseMode.HTML
         )
+        return
+    bal_str = f"${res['balance']:.2f} USD" if res.get("balance") is not None else "N/A"
+    await callback.message.edit_text(
+        f"🎉 <b>{res.get('provider_name')} Sync Complete!</b>\n\n"
+        f"🆕 <b>Imported:</b> <code>{res['imported']}</code>\n"
+        f"🔄 <b>Live Stock Updated:</b> <code>{res['updated']}</code>\n"
+        f"❌ <b>Out of Stock:</b> <code>{res['out_of_stock']}</code>\n"
+        f"💰 <b>Supplier Wallet:</b> <b>{bal_str}</b>",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Back to Suppliers", callback_data="adm_supplier")]]),
+        parse_mode=ParseMode.HTML
+    )
 
-    buttons = [
-        [InlineKeyboardButton(text="🔄 Re-Check Balance", callback_data="adm_supplier")],
-        [InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")]
-    ]
-    await callback.message.edit_text(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons), parse_mode=ParseMode.HTML)
+@admin_router.callback_query(F.data.startswith("adm_prv_sync_stock:"))
+async def cb_prv_sync_stock(callback: CallbackQuery):
+    pid = int(callback.data.replace("adm_prv_sync_stock:", ""))
+    await callback.answer("🔄 Syncing live stock...")
+    res = await sync_provider_catalog(pid, import_new=False)
+    if not res.get("success"):
+        await callback.answer(f"Sync error: {res.get('error', '')[:120]}", show_alert=True)
+        return
+    text, kb = await render_suppliers_panel()
+    try:
+        await callback.message.edit_text(f"✅ <b>Live stock updated ({res['updated']} items)!</b>\n\n" + text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except Exception:
+        pass
+
+@admin_router.callback_query(F.data.startswith("adm_prv_del:"))
+async def cb_prv_delete(callback: CallbackQuery):
+    pid = int(callback.data.replace("adm_prv_del:", ""))
+    prv = await get_provider(pid)
+    if not prv:
+        await callback.answer("Supplier not found.", show_alert=True)
+        return
+    await delete_provider(pid)
+    await callback.answer(f"🗑️ Removed supplier: {prv['name']}", show_alert=True)
+    text, kb = await render_suppliers_panel()
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 # --- 3B. Binance Pay & Auto-Verification ---
 async def render_binance_status_text() -> str:
@@ -623,6 +687,13 @@ class AdminWelcomeBannerState(StatesGroup):
 
 class AdminQamifyState(StatesGroup):
     waiting_for_api_key = State()
+    waiting_for_margin = State()
+
+class AdminAddProviderState(StatesGroup):
+    waiting_for_name = State()
+    waiting_for_base_url = State()
+    waiting_for_api_key = State()
+    waiting_for_api_secret = State()
     waiting_for_margin = State()
 
 SUPPLIER_CATALOG_CACHE: dict[int, list[dict]] = {}
@@ -1441,10 +1512,151 @@ async def render_qamify_panel():
         ],
         [InlineKeyboardButton(text="📦 Manage / Delete Products", callback_data="adm_view_all_prods:0")]
     ]
+    buttons.append([InlineKeyboardButton(text="➕ Add Another Reseller API (Base URL)", callback_data="adm_add_provider_start")])
     if ex_count > 0:
         buttons.append([InlineKeyboardButton(text=f"♻️ Restore Removed Products ({ex_count})", callback_data="adm_qamify_restore_ex")])
     buttons.append([InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")])
     return text, InlineKeyboardMarkup(inline_keyboard=buttons)
+
+# --- Add Any Custom Reseller API Wizard (Asks for Name, Base URL, API Key, Secret, Margin) ---
+@admin_router.callback_query(F.data == "adm_add_provider_start")
+async def cb_add_provider_start(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    await state.set_state(AdminAddProviderState.waiting_for_name)
+    text = (
+        "➕ <b>Add New Reseller / Supplier API (Step 1/5)</b>\n\n"
+        "Enter the <b>Supplier Name</b>:\n"
+        "<i>Example: GetItSasta, VIP Reseller, SMM Panel, My Supplier</i>\n\n"
+        "Send <code>/cancel</code> anytime to stop."
+    )
+    await callback.message.edit_text(
+        text,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🔙 Cancel", callback_data="adm_supplier")]]),
+        parse_mode=ParseMode.HTML
+    )
+    await callback.answer()
+
+@admin_router.message(AdminAddProviderState.waiting_for_name, F.text)
+async def process_add_provider_name(message: Message, state: FSMContext):
+    name = message.text.strip()
+    if name.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_suppliers_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    await state.update_data(prv_name=name)
+    await state.set_state(AdminAddProviderState.waiting_for_base_url)
+    await message.answer(
+        f"🌐 <b>Step 2/5: Enter API Base URL for '{name}'</b>\n\n"
+        "Paste the supplier's <b>Base URL</b> (must start with <code>https://</code> or <code>http://</code>):\n"
+        "<i>Examples:</i>\n"
+        "• <code>https://api.qamify.co</code>\n"
+        "• <code>https://api.getitsasta.cloud/api/v1/developer</code>\n"
+        "• <code>https://api.supplier.com/v1</code>",
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.message(AdminAddProviderState.waiting_for_base_url, F.text)
+async def process_add_provider_url(message: Message, state: FSMContext):
+    url = message.text.strip().rstrip("/")
+    if url.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_suppliers_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    if not (url.startswith("http://") or url.startswith("https://")):
+        await message.answer("⚠️ Invalid URL! Please send a valid Base URL starting with <code>https://</code> (or type <code>/cancel</code>).", parse_mode=ParseMode.HTML)
+        return
+    await state.update_data(prv_url=url)
+    await state.set_state(AdminAddProviderState.waiting_for_api_key)
+    await message.answer(
+        f"🔑 <b>Step 3/5: Enter API Key / Token</b>\n\n"
+        f"Base URL saved: <code>{url}</code>\n\n"
+        "Now paste your supplier's <b>API Key / Bearer Token</b>:",
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.message(AdminAddProviderState.waiting_for_api_key, F.text)
+async def process_add_provider_key(message: Message, state: FSMContext):
+    key = message.text.strip()
+    if key.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_suppliers_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    await state.update_data(prv_key=key)
+    await state.set_state(AdminAddProviderState.waiting_for_api_secret)
+    await message.answer(
+        "🔒 <b>Step 4/5: Enter API Secret (Optional)</b>\n\n"
+        "If this supplier requires an API Secret, paste it now.\n"
+        "Otherwise type <code>skip</code>:",
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.message(AdminAddProviderState.waiting_for_api_secret, F.text)
+async def process_add_provider_secret(message: Message, state: FSMContext):
+    sec = message.text.strip()
+    if sec.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_suppliers_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    secret_val = "" if sec.lower() in ("skip", "none", "-") else sec
+    await state.update_data(prv_secret=secret_val)
+    await state.set_state(AdminAddProviderState.waiting_for_margin)
+    await message.answer(
+        "📈 <b>Step 5/5: Profit Margin (%)</b>\n\n"
+        "Enter your profit margin percentage for auto-imported products (e.g. <code>25</code> for +25%), or type <code>skip</code> for default <b>25%</b>:",
+        parse_mode=ParseMode.HTML
+    )
+
+@admin_router.message(AdminAddProviderState.waiting_for_margin, F.text)
+async def process_add_provider_margin(message: Message, state: FSMContext):
+    raw = message.text.strip().replace("%", "")
+    if raw.lower() == "/cancel":
+        await state.clear()
+        text, kb = await render_suppliers_panel()
+        await message.answer(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        return
+    margin = 25.0
+    if raw.lower() not in ("skip", "default", ""):
+        try:
+            margin = max(0.0, float(raw))
+        except ValueError:
+            await message.answer("⚠️ Send a valid number like <code>25</code> or type <code>skip</code>:", parse_mode=ParseMode.HTML)
+            return
+
+    data = await state.get_data()
+    await state.clear()
+    name = data["prv_name"]
+    url = data["prv_url"]
+    key = data["prv_key"]
+    sec = data.get("prv_secret", "")
+
+    wait_msg = await message.answer(f"⏳ Connecting to <b>{name}</b> (<code>{url}</code>)...", parse_mode=ParseMode.HTML)
+    from reseller_api import test_provider_connection
+    test_res = await test_provider_connection(url, key, sec)
+
+    new_pid = await add_provider(name=name, api_url=url, api_key=key, api_secret=sec)
+    await update_provider_sync_settings(new_pid, markup_percent=margin, markup_fixed=0.0, auto_sync=1)
+    if test_res.get("balance") is not None:
+        await update_provider_balance(new_pid, test_res["balance"])
+
+    status_line = f"✅ <b>Connected!</b> {test_res.get('message', '')}" if test_res.get("success") else f"⚠️ <b>Saved, but test returned:</b> {test_res.get('message', 'Check URL/Key')}"
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=f"⚡ 1-Click Import ALL from {name[:16]}", callback_data=f"adm_prv_sync_all:{new_pid}")],
+        [InlineKeyboardButton(text="🔌 View All Suppliers", callback_data="adm_supplier")],
+        [InlineKeyboardButton(text="🔙 Admin Menu", callback_data="adm_menu")]
+    ])
+    await wait_msg.edit_text(
+        f"🏢 <b>Reseller API Added: {name}</b>\n\n"
+        f"🌐 <b>Base URL:</b> <code>{url}</code>\n"
+        f"📈 <b>Profit Margin:</b> <code>+{margin:.0f}%</code>\n"
+        f"🔌 <b>Test Result:</b> {status_line}\n\n"
+        f"👇 Tap below to 1-click import all products with live stock:",
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML
+    )
 
 @admin_router.message(Command("qamify"))
 @admin_router.message(F.text == "/qamify")

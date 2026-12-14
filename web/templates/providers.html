@@ -70,13 +70,22 @@
         </div>
 
         <form action="/providers/qamify-setup" method="POST" class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-            <input type="hidden" name="api_url" value="{{ qamify_provider.api_url if qamify_provider else 'https://api.qamify.co' }}">
             <input type="hidden" name="auto_sync" value="1">
             <input type="hidden" name="import_now" value="1">
 
-            <div class="md:col-span-5">
+            <div class="md:col-span-3">
                 <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                    Qamify API Key <span class="text-rose-400">*</span>
+                    API Base URL <span class="text-rose-400">*</span>
+                </label>
+                <input type="url" name="api_url" required
+                    value="{{ qamify_provider.api_url if qamify_provider else 'https://api.qamify.co' }}"
+                    placeholder="https://api.qamify.co"
+                    class="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:border-emerald-500">
+            </div>
+
+            <div class="md:col-span-4">
+                <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
+                    API Key <span class="text-rose-400">*</span>
                 </label>
                 <input type="text" name="api_key" required
                     value="{{ qamify_provider.api_key if qamify_provider else '' }}"
@@ -93,19 +102,19 @@
                     class="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500">
             </div>
 
-            <div class="md:col-span-2">
+            <div class="md:col-span-1">
                 <label class="block text-xs font-semibold text-slate-300 uppercase tracking-wider mb-1.5">
-                    + Fixed ($)
+                    +Fix($)
                 </label>
                 <input type="number" step="0.05" min="0" name="markup_fixed"
                     value="{{ qamify_provider.markup_fixed if qamify_provider and qamify_provider.markup_fixed is not none else 0 }}"
-                    class="w-full px-3.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500">
+                    class="w-full px-2.5 py-2.5 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:border-emerald-500">
             </div>
 
-            <div class="md:col-span-3">
+            <div class="md:col-span-2">
                 <button type="submit" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-xl shadow-lg shadow-emerald-950/40 transition">
                     <i class="fa-solid fa-bolt"></i>
-                    <span>1-Click Import All</span>
+                    <span>Import All</span>
                 </button>
             </div>
         </form>

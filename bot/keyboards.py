@@ -209,6 +209,156 @@ def categories_keyboard(categories: list, has_uncategorized: bool = False):
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
+BRAND_GROUP_RULES = [
+    ("chatgpt", "🤖 ChatGPT", ["chat gpt", "chatgpt", "openai"]),
+    ("claude", "🧠 Claude API", ["claude"]),
+    ("codex", "⚡ Codex API", ["codex"]),
+    ("muse", "⭐ Muse AI", ["muse ai", "muse"]),
+    ("capcut", "🖤 CapCut", ["capcut"]),
+    ("canva", "🎨 Canva", ["canva"]),
+    ("gemini", "✨ Gemini", ["gemini"]),
+    ("grok", "🚀 Grok", ["grok"]),
+    ("lovable", "💜 Lovable", ["lovable"]),
+    ("cursor", "💻 Cursor", ["cursor"]),
+    ("prime", "🍓 Amazon Prime Video", ["prime video", "amazon prime"]),
+    ("autodesk", "📐 Autodesk", ["autodesk"]),
+    ("notion", "📝 Notion", ["notion"]),
+    ("netflix", "🎬 Netflix", ["netflix"]),
+    ("spotify", "🎵 Spotify", ["spotify"]),
+    ("youtube", "▶️ YouTube", ["youtube"]),
+    ("nordvpn", "🔒 NordVPN", ["nord vpn", "nordvpn"]),
+    ("expressvpn", "🛡️ ExpressVPN", ["express vpn", "expressvpn"]),
+    ("surfshark", "🦈 Surfshark VPN", ["surfshark"]),
+    ("proton", "🔐 Proton VPN", ["proton vpn", "protonvpn"]),
+    ("adobe", "🌄 Adobe", ["adobe"]),
+    ("office", "✴️ Microsoft Office", ["microsoft office", "office 365"]),
+    ("linkedin", "💼 LinkedIn", ["linkedin"]),
+    ("figma", "🔷 Figma", ["figma"]),
+    ("jetbrains", "🔥 JetBrains", ["jetbrains"]),
+    ("github", "🐙 GitHub", ["github"]),
+    ("coursera", "🎓 Coursera", ["coursera"]),
+    ("udemy", "📚 Udemy", ["udemy"]),
+    ("heygen", "🎥 HeyGen", ["heygen"]),
+    ("kling", "✨ Kling AI", ["kling"]),
+    ("perplexity", "🔎 Perplexity", ["perplexity"]),
+    ("midjourney", "🖼️ Midjourney", ["midjourney"]),
+    ("duolingo", "🦉 Duolingo", ["duolingo"]),
+    ("crunchyroll", "🟠 Crunchyroll", ["crunchyroll", "ᴄʀᴜɴᴄʜʏʀᴏʟʟ"]),
+    ("apple_music", "🎵 Apple Music", ["apple music"]),
+    ("vidiq", "📱 VidIQ", ["vidiq"]),
+    ("ilovepdf", "📄 iLovePDF", ["ilovepdf"]),
+    ("pocketfm", "🎧 PocketFM", ["pocketfm"]),
+    ("outlook", "📧 Outlook / Mail", ["outlook", "hotmail"]),
+    ("photoroom", "📸 PhotoRoom", ["photoroom"]),
+]
+
+def detect_product_brand(product_name: str):
+    """Returns (brand_slug, brand_title) if matched, else (None, None)."""
+    low = (product_name or "").lower()
+    for slug, title, keywords in BRAND_GROUP_RULES:
+        if any(kw in low for kw in keywords):
+            return slug, title
+    return None, None
+
+def group_products_by_brand(products: list):
+    """
+    Groups products like @Qamify_bot:
+    - Brands with 2+ live plans -> single brand folder button (e.g. '🤖 ChatGPT (3 plans • from $2.00)')
+    - Products with 1 live plan -> direct product button on the same 1-page shop
+    Returns (brand_groups_list, single_products_list, brand_map)
+    """
+    buckets = {}
+    singles = []
+    for p in products:
+        slug, title = detect_product_brand(p.get("name", ""))
+        if slug:
+            if slug not in buckets:
+                buckets[slug] = {"slug": slug, "title": title, "items": []}
+            buckets[slug]["items"].append(p)
+        else:
+            singles.append(p)
+
+    multi_groups = []
+    brand_map = {}
+    for slug, info in buckets.items():
+        items = sorted(info["items"], key=lambda x: float(x.get("price", 0.0)))
+        if len(items) >= 2:
+            info["items"] = items
+            info["min_price"] = float(items[0].get("price", 0.0))
+            info["total_stock"] = sum(int(x.get("in_stock", 0)) for x in items)
+            multi_groups.append(info)
+            brand_map[slug] = info
+        else:
+            singles.extend(items)
+
+    return multi_groups, singles, brand_map
+
+def grouped_shop_keyboard(products: list):
+    """1-Page Qamify-style Shop: multi-plan brands grouped + single items direct."""
+    multi_groups, singles, _ = group_products_by_brand(products)
+    buttons = []
+
+    # 1. Multi-plan brand folders first (ChatGPT, Claude API, Codex API, Muse AI, Prime Video, etc.)
+    for grp in multi_groups:
+        count = len(grp["items"])
+        min_p = grp["min_price"]
+        label = f"{grp['title']} ({count} plans • from ${min_p:.2f})"
+        buttons.append([
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"brand_{grp['slug']}",
+                style="primary"
+            )
+        ])
+
+    # 2. Single-plan products directly clickable on the same 1 page
+    max_singles = max(0, 95 - len(buttons))
+    for p in singles[:max_singles]:
+        in_stock = int(p.get("in_stock", 0))
+        price = float(p.get("price", 0.0))
+        is_api = p.get("fulfillment_type") == "API"
+        name_clean = str(p.get("name") or "").strip()
+        stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
+        prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
+        label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
+        buttons.append([
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"prod_{p['id']}",
+                style="success"
+            )
+        ])
+
+    buttons.append([
+        InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="nav_home", style="danger")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+def brand_plans_keyboard(plans: list):
+    """All live plans inside a selected brand (e.g. ChatGPT or Claude API) on 1 page."""
+    buttons = []
+    for p in plans[:95]:
+        in_stock = int(p.get("in_stock", 0))
+        price = float(p.get("price", 0.0))
+        is_api = p.get("fulfillment_type") == "API"
+        name_clean = str(p.get("name") or "").strip()
+        stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
+        prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
+        label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
+        buttons.append([
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"prod_{p['id']}",
+                style="success"
+            )
+        ])
+
+    buttons.append([
+        InlineKeyboardButton(text="⬅️ Back to Shop", callback_data="nav_products", style="danger"),
+        InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
 def products_keyboard(products: list, category_name: str = None, page: int = 0, per_page: int = 95, page_prefix: str = "shop_page_"):
     """Qamify-style direct in-stock product catalog (all products on 1 single page, real live stock)"""
     buttons = []
@@ -254,12 +404,13 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def product_detail_keyboard(product: dict):
+def product_detail_keyboard(product: dict, back_callback: str = None):
     """Detailed product view keyboard with Buy Now leading to quantity selection (no categories)"""
     buttons = []
     p_id = product["id"]
     in_stock = product.get("in_stock", 0) > 0
-    back_target = "nav_products"
+    back_target = back_callback or "nav_products"
+    back_label = "🔴 ⬅️ Back to Plans" if (back_callback and back_callback.startswith("brand_")) else "🔴 ⬅️ Back to Shop"
     
     if in_stock:
         buttons.append([
@@ -291,7 +442,7 @@ def product_detail_keyboard(product: dict):
         ])
         
     buttons.append([
-        InlineKeyboardButton(text="🔴 ⬅️ Back to Shop", callback_data=back_target, style="danger"),
+        InlineKeyboardButton(text=back_label, callback_data=back_target, style="danger"),
         InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
