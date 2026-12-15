@@ -10,8 +10,67 @@
         <p class="text-sm text-slate-400">Configure your Binance Pay details, Telegram Bot token, and Admin credentials.</p>
     </div>
 
-    <!-- Live Binance API Test Result Banner (AJAX) -->
+    <!-- Live Binance API Test / Backup Result Banner (AJAX) -->
     <div id="testResultBanner" class="p-4 rounded-xl hidden"></div>
+
+    <!-- 0. Cloud Auto-Backup Vault & Zero-Data-Loss Protection -->
+    <div class="bg-darkcard border border-emerald-500/30 rounded-2xl p-6 shadow-xl space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-800 gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-cloud-arrow-up"></i>
+                </div>
+                <div>
+                    <h3 class="font-bold text-white text-base flex items-center gap-2">
+                        <span>Cloud Auto-Backup Vault</span>
+                        <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Protected</span>
+                    </h3>
+                    <p class="text-xs text-slate-400">Auto-saves User Wallets, Reseller APIs, Products, Orders &amp; Banners across every code update &amp; redeploy.</p>
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="syncCloudBackupNow()" id="syncBackupBtn" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-xl transition flex items-center space-x-2">
+                    <i class="fa-solid fa-rotate text-xs"></i>
+                    <span>Sync Vault Now</span>
+                </button>
+                <a href="/settings/backup-download" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition flex items-center space-x-2">
+                    <i class="fa-solid fa-download text-xs"></i>
+                    <span>Download Backup</span>
+                </a>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3">
+                <span class="text-slate-500 block uppercase text-[10px] font-semibold">Vault Status</span>
+                <span id="vaultStatusText" class="text-emerald-300 font-semibold mt-0.5 block">{{ backup_status.last_status }}</span>
+            </div>
+            <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3">
+                <span class="text-slate-500 block uppercase text-[10px] font-semibold">Last Cloud Sync</span>
+                <span id="vaultLastSyncText" class="text-slate-200 font-mono mt-0.5 block">{{ backup_status.last_sync_at or 'Auto-syncs on save' }}</span>
+            </div>
+            <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3">
+                <span class="text-slate-500 block uppercase text-[10px] font-semibold">Storage Mode</span>
+                <span class="text-slate-200 font-semibold mt-0.5 block">
+                    {% if backup_status.persistent_volume %}💾 Persistent Volume + ☁️ Cloud Vault{% else %}☁️ Cloud Vault Auto-Restore ({{ backup_status.db_size_kb }} KB){% endif %}
+                </span>
+            </div>
+        </div>
+
+        <form action="/settings/backup-restore" method="POST" enctype="multipart/form-data"
+              onsubmit="return confirm('Restore this backup file? This will replace your current database with the uploaded backup.');"
+              class="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-2 text-xs text-slate-400">
+                <i class="fa-solid fa-upload text-slate-500"></i>
+                <span>Manual Restore (.tar.gz or .db):</span>
+                <input type="file" name="backup_file" accept=".gz,.tar.gz,.tgz,.db" required
+                    class="text-xs text-slate-300 file:mr-2 file:py-1 file:px-2.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-slate-800 file:text-slate-200 hover:file:bg-slate-700">
+            </div>
+            <button type="submit" class="px-3.5 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-300 border border-amber-500/30 text-xs font-semibold rounded-xl transition">
+                Restore Uploaded File
+            </button>
+        </form>
+    </div>
 
     <form action="/settings" method="POST" class="space-y-8">
 
@@ -147,6 +206,38 @@
 </div>
 
 <script>
+    async function syncCloudBackupNow() {
+        const btn = document.getElementById('syncBackupBtn');
+        const banner = document.getElementById('testResultBanner');
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin text-xs"></i> <span>Syncing...</span>';
+        try {
+            const res = await fetch('/settings/backup-now', { method: 'POST' });
+            const data = await res.json();
+            banner.classList.remove('hidden');
+            if (data.success) {
+                banner.className = 'p-4 rounded-xl bg-emerald-950/50 border border-emerald-500/50 text-emerald-300 text-sm flex items-center space-x-3';
+                banner.innerHTML = '<i class="fa-solid fa-cloud-arrow-up text-lg"></i> <div><p class="font-bold">Cloud Vault Synced!</p><p class="text-xs">' + data.message + '</p></div>';
+                if (data.status) {
+                    const st = document.getElementById('vaultStatusText');
+                    const ls = document.getElementById('vaultLastSyncText');
+                    if (st && data.status.last_status) st.textContent = data.status.last_status;
+                    if (ls && data.status.last_sync_at) ls.textContent = data.status.last_sync_at;
+                }
+            } else {
+                banner.className = 'p-4 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-sm flex items-center space-x-3';
+                banner.innerHTML = '<i class="fa-solid fa-circle-xmark text-lg"></i> <div><p class="font-bold">Backup Failed</p><p class="text-xs">' + data.message + '</p></div>';
+            }
+        } catch (err) {
+            banner.classList.remove('hidden');
+            banner.className = 'p-4 rounded-xl bg-rose-950/50 border border-rose-500/50 text-rose-300 text-sm flex items-center space-x-3';
+            banner.innerHTML = '<i class="fa-solid fa-circle-xmark text-lg"></i> <div><p class="font-bold">Error</p><p class="text-xs">' + err.message + '</p></div>';
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa-solid fa-rotate text-xs"></i> <span>Sync Vault Now</span>';
+        }
+    }
+
     async function testBinanceApi() {
         const btn = document.getElementById('testBinanceBtn');
         const banner = document.getElementById('testResultBanner');

@@ -27,13 +27,30 @@ SECRET_KEY = os.getenv("SECRET_KEY", "foxzen_default_secret_key_change_me")
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 
-# Database Path (supports persistent volume e.g. /data in Railway / Docker)
-DATA_DIR = os.getenv("DATA_DIR", "").strip()
-if not DATA_DIR and Path("/data").is_dir():
-    DATA_DIR = "/data"
+# Backup Vault Chat ID (defaults to primary Admin Telegram ID)
+BACKUP_CHAT_ID = os.getenv("BACKUP_CHAT_ID", "").strip()
+
+# Database & Persistent Uploads Path
+# Auto-detects Railway Volumes (RAILWAY_VOLUME_MOUNT_PATH or /data), Docker volumes, or custom DATA_DIR
+DATA_DIR = (
+    os.getenv("DATA_DIR", "").strip()
+    or os.getenv("RAILWAY_VOLUME_MOUNT_PATH", "").strip()
+)
+if not DATA_DIR:
+    for candidate in ("/data", "/var/data"):
+        if Path(candidate).is_dir() and os.access(candidate, os.W_OK):
+            DATA_DIR = candidate
+            break
+
+PERSISTENT_VOLUME_ACTIVE = bool(DATA_DIR)
+
 if DATA_DIR:
     data_dir_path = Path(DATA_DIR)
     data_dir_path.mkdir(parents=True, exist_ok=True)
     DB_PATH = data_dir_path / "bot_database.db"
+    UPLOADS_DIR = data_dir_path / "uploads"
 else:
     DB_PATH = BASE_DIR / "bot_database.db"
+    UPLOADS_DIR = BASE_DIR / "uploads"
+
+UPLOADS_DIR.mkdir(parents=True, exist_ok=True)

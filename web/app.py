@@ -3,11 +3,19 @@ import os
 import uuid
 from pathlib import Path
 from fastapi import FastAPI, Request, Form, Depends, HTTPException, status, UploadFile, File
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from config import BASE_DIR, ADMIN_USERNAME, DATA_DIR
+from config import BASE_DIR, ADMIN_USERNAME, DATA_DIR, UPLOADS_DIR
+from cloud_backup import (
+    get_backup_status,
+    sync_backup_to_cloud,
+    create_backup_archive,
+    restore_from_bytes,
+    schedule_cloud_backup,
+    VAULT_FILENAME
+)
 from database import (
     get_db,
     verify_password,
@@ -72,8 +80,8 @@ templates = Jinja2Templates(directory=str(templates_dir))
 static_dir = BASE_DIR / "web" / "static"
 web_app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-# Persistent uploads folder (survives Railway redeploys when /data volume is mounted)
-uploads_dir = (Path(DATA_DIR) / "uploads") if DATA_DIR else (BASE_DIR / "uploads")
+# Persistent uploads folder (auto-backed up in Cloud Vault & survives persistent volume mounts)
+uploads_dir = UPLOADS_DIR
 uploads_dir.mkdir(parents=True, exist_ok=True)
 web_app.mount("/uploads", StaticFiles(directory=str(uploads_dir)), name="uploads")
 
@@ -91,6 +99,7 @@ async def _save_uploaded_image(image_file: UploadFile) -> str:
     out_path = uploads_dir / fname
     with open(out_path, "wb") as f:
         f.write(content)
+    schedule_cloud_backup(reason="image_upload", urgent=True)
     return f"/uploads/{fname}"
 
 # --- Public Auth Routes ---
@@ -592,9 +601,62 @@ async def settings_page(request: Request, alert: str = None, error: str = None, 
     return templates.TemplateResponse(request=request, name="settings.html", context={
         "active_page": "settings",
         "settings": settings_dict,
+        "backup_status": get_backup_status(),
         "alert_msg": alert or error,
         "alert_type": "error" if error else ("success" if alert else None)
     })
+
+@web_app.post("/settings/backup-now")
+async def trigger_cloud_backup_now(admin: str = Depends(get_current_admin)):
+    res = await sync_backup_to_cloud(force=True, reason="web_manual")
+    if res.get("success"):
+        meta = res.get("meta") or {}
+        if res.get("skipped") and res.get("reason") == "empty_db_protected":
+            msg = "Database is currently empty — skipped upload to protect existing Cloud Vault."
+        else:
+            msg = (
+                f"Cloud Vault synced! Saved {meta.get('users', 0)} users "
+                f"(${meta.get('total_wallet', 0.0):.2f} wallets), "
+                f"{meta.get('providers', 0)} Reseller APIs, "
+                f"{meta.get('products', 0)} products & {meta.get('orders', 0)} orders."
+            )
+        return JSONResponse(content={"success": True, "message": msg, "status": get_backup_status()})
+    return JSONResponse(content={
+        "success": False,
+        "message": res.get("error", "Cloud backup failed"),
+        "status": get_backup_status()
+    })
+
+@web_app.get("/settings/backup-download")
+async def download_full_backup(admin: str = Depends(get_current_admin)):
+    archive_bytes, _, _ = await create_backup_archive()
+    return Response(
+        content=archive_bytes,
+        media_type="application/gzip",
+        headers={"Content-Disposition": f'attachment; filename="{VAULT_FILENAME}"'}
+    )
+
+@web_app.post("/settings/backup-restore")
+async def restore_backup_upload(
+    backup_file: UploadFile = File(...),
+    admin: str = Depends(get_current_admin)
+):
+    from urllib.parse import quote_plus
+    raw = await backup_file.read()
+    if not raw:
+        return RedirectResponse(url="/settings?error=Please+select+a+valid+backup+file.", status_code=status.HTTP_303_SEE_OTHER)
+    res = await restore_from_bytes(raw, backup_file.filename or VAULT_FILENAME)
+    if not res.get("success"):
+        return RedirectResponse(
+            url=f"/settings?error={quote_plus('Restore failed: ' + str(res.get('error', 'Unknown error')))}",
+            status_code=status.HTTP_303_SEE_OTHER
+        )
+    c = res.get("counts") or {}
+    msg = (
+        f"Backup restored! Loaded {c.get('users', 0)} users (${c.get('total_wallet', 0.0):.2f} wallets), "
+        f"{c.get('providers', 0)} Reseller APIs, {c.get('products', 0)} products & {c.get('orders', 0)} orders."
+    )
+    return RedirectResponse(url=f"/settings?alert={quote_plus(msg)}", status_code=status.HTTP_303_SEE_OTHER)
 
 @web_app.post("/settings")
 async def update_settings_action(

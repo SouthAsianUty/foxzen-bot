@@ -5,6 +5,11 @@ import uvicorn
 from fastapi import FastAPI
 
 from config import WEB_HOST, WEB_PORT, BOT_TOKEN, ADMIN_BOT_TOKEN, QAMIFY_API_KEY, QAMIFY_API_URL, QAMIFY_MARKUP_PERCENT
+from cloud_backup import (
+    restore_from_cloud_if_needed,
+    schedule_cloud_backup,
+    flush_cloud_backup_on_shutdown
+)
 from database import init_db, get_setting
 from bot.bot_instance import init_bot, get_bot, get_dp
 from bot.handlers import router as bot_router
@@ -112,6 +117,7 @@ async def start_admin_bot_service():
                     BotCommand(command="supplier", description="Check supplier wallet balance"),
                     BotCommand(command="products", description="View active products & stock"),
                     BotCommand(command="users", description="Customer wallet management"),
+                    BotCommand(command="backup", description="Cloud Auto-Backup Vault status & sync"),
                     BotCommand(command="broadcast", description="Broadcast message to all customers")
                 ], scope=BotCommandScopeDefault())
                 logger.info("Admin Bot commands shortcuts registered successfully.")
@@ -197,12 +203,19 @@ async def live_stock_sync_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup
+    # 1. Auto-restore from Cloud Vault FIRST if this is a fresh wiped container (never overwrites existing local data!)
+    logger.info("Checking database persistence & Cloud Auto-Backup Vault...")
+    restore_res = await restore_from_cloud_if_needed()
+    if restore_res.get("restored"):
+        logger.info(f"Restored saved store state from Cloud Vault: {restore_res.get('counts')}")
+
+    # 2. Initialize / migrate tables (INSERT OR IGNORE only — never overwrites saved settings/wallets/APIs)
     logger.info("Initializing database...")
     await init_db()
     logger.info("Database initialized successfully.")
 
-    # Auto-bootstrap Qamify Reseller API if QAMIFY_API_KEY env var is configured (or connected with 0 products)
+    # 3. Auto-bootstrap Qamify ONLY if NO Qamify provider exists yet in the DB
+    #    (Never overwrite the Reseller API key, URL, or markup saved by admin on the website!)
     try:
         from database import (
             get_qamify_provider,
@@ -210,7 +223,8 @@ async def lifespan(app: FastAPI):
             sync_provider_catalog,
             provider_needs_initial_import
         )
-        if QAMIFY_API_KEY:
+        existing_q = await get_qamify_provider()
+        if not existing_q and QAMIFY_API_KEY:
             q_id = await upsert_qamify_provider(
                 api_key=QAMIFY_API_KEY,
                 api_url=QAMIFY_API_URL,
@@ -219,21 +233,22 @@ async def lifespan(app: FastAPI):
             )
             needs_imp = await provider_needs_initial_import(q_id)
             sync_res = await sync_provider_catalog(q_id, import_new=needs_imp)
-            logger.info(f"Qamify startup sync (import_new={needs_imp}): {sync_res}")
-        else:
-            existing_q = await get_qamify_provider()
-            if existing_q and await provider_needs_initial_import(existing_q["id"]):
-                sync_res = await sync_provider_catalog(existing_q["id"], import_new=True)
-                logger.info(f"Qamify initial auto-import on startup: {sync_res}")
+            logger.info(f"Qamify first-time bootstrap sync (import_new={needs_imp}): {sync_res}")
+        elif existing_q and await provider_needs_initial_import(existing_q["id"]):
+            sync_res = await sync_provider_catalog(existing_q["id"], import_new=True)
+            logger.info(f"Qamify initial auto-import on startup: {sync_res}")
     except Exception as e:
         logger.error(f"Qamify startup auto-bootstrap error: {e}")
+
+    # Ensure Cloud Vault has an initial snapshot if local DB has data
+    schedule_cloud_backup(reason="startup_check", urgent=True)
     
     # Start store bot, admin bot, and live stock sync loop
     await start_bot_service()
     await start_admin_bot_service()
     global stock_sync_task
     stock_sync_task = asyncio.create_task(live_stock_sync_loop())
-    logger.info("Background Live Stock Sync worker started (every 120s).")
+    logger.info("Background Live Stock Sync worker started (every 60s).")
     
     yield
     
@@ -247,6 +262,9 @@ async def lifespan(app: FastAPI):
                 await task
             except asyncio.CancelledError:
                 pass
+
+    # Flush any pending DB/uploads changes to Cloud Vault right before exit
+    await flush_cloud_backup_on_shutdown()
 
     bot = get_bot()
     if bot:

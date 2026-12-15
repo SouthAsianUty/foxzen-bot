@@ -34,6 +34,12 @@ async def get_db():
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         yield db
+        try:
+            if db.total_changes > 0:
+                from cloud_backup import schedule_cloud_backup
+                schedule_cloud_backup(reason="db_write", urgent=False)
+        except Exception:
+            pass
 
 async def init_db():
     """Initializes tables and default settings"""
@@ -303,13 +309,18 @@ async def update_user_balance(telegram_id: int, delta: float) -> float:
         await db.commit()
         cursor = await db.execute("SELECT balance FROM users WHERE telegram_id = ?", (telegram_id,))
         row = await cursor.fetchone()
-        return float(row[0]) if row and row[0] is not None else 0.0
+        new_bal = float(row[0]) if row and row[0] is not None else 0.0
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="wallet_update", urgent=True)
+    return new_bal
 
 async def set_user_balance(telegram_id: int, new_balance: float) -> float:
     async with get_db() as db:
         await db.execute("UPDATE users SET balance = ? WHERE telegram_id = ?", (max(0.0, new_balance), telegram_id))
         await db.commit()
-        return new_balance
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="wallet_set", urgent=True)
+    return new_balance
 
 # --- Category Functions ---
 async def get_categories():
@@ -357,7 +368,10 @@ async def add_provider(name: str, api_url: str, api_key: str, api_secret: str = 
             VALUES (?, ?, ?, ?, 0.0, 1)
         """, (name.strip(), api_url.strip(), api_key.strip(), api_secret.strip()))
         await db.commit()
-        return cursor.lastrowid
+        new_id = cursor.lastrowid
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="provider_add", urgent=True)
+    return new_id
 
 async def update_provider(provider_id: int, name: str, api_url: str, api_key: str, api_secret: str = "", is_active: int = 1):
     async with get_db() as db:
@@ -373,12 +387,16 @@ async def update_provider(provider_id: int, name: str, api_url: str, api_key: st
             WHERE id = ?
         """, (name.strip(), api_url.strip(), api_key.strip(), api_secret.strip(), is_active, now, provider_id))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="provider_update", urgent=True)
 
 async def delete_provider(provider_id: int):
     async with get_db() as db:
         await db.execute("DELETE FROM providers WHERE id = ?", (provider_id,))
         await db.execute("UPDATE products SET fulfillment_type = 'LOCAL', provider_id = NULL WHERE provider_id = ?", (provider_id,))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="provider_delete", urgent=True)
 
 async def update_provider_balance(provider_id: int, balance: float):
     async with get_db() as db:
@@ -392,6 +410,8 @@ async def update_provider_sync_settings(provider_id: int, markup_percent: float 
             WHERE id = ?
         """, (float(markup_percent), float(markup_fixed), int(auto_sync), datetime.now().isoformat(), provider_id))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="provider_sync_settings", urgent=True)
 
 async def get_qamify_provider():
     """Returns the connected Qamify provider row if configured, else None."""
@@ -431,14 +451,17 @@ async def upsert_qamify_provider(
                 WHERE id = ?
             """, (clean_url, clean_key, float(markup_percent), float(markup_fixed), int(auto_sync), now, existing["id"]))
             await db.commit()
-            return existing["id"]
+            res_id = existing["id"]
         else:
             cursor = await db.execute("""
                 INSERT INTO providers (name, api_url, api_key, api_secret, balance, is_active, markup_percent, markup_fixed, auto_sync, updated_at)
                 VALUES ('Qamify Reseller', ?, ?, '', 0.0, 1, ?, ?, ?, ?)
             """, (clean_url, clean_key, float(markup_percent), float(markup_fixed), int(auto_sync), now))
             await db.commit()
-            return cursor.lastrowid
+            res_id = cursor.lastrowid
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="qamify_save", urgent=True)
+    return res_id
 
 async def get_excluded_provider_products(provider_id: int) -> list:
     async with get_db() as db:
@@ -756,7 +779,10 @@ async def add_product(
             fulfillment_type, provider_id, provider_product_id, provider_price
         ))
         await db.commit()
-        return cursor.lastrowid
+        new_pid = cursor.lastrowid
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="product_add", urgent=True)
+    return new_pid
 
 async def update_product(
     product_id: int, 
@@ -811,11 +837,15 @@ async def update_product(
                 fulfillment_type, provider_id, provider_product_id, provider_price, product_id
             ))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="product_update", urgent=True)
 
 async def set_product_image(product_id: int, image_url: str):
     async with get_db() as db:
         await db.execute("UPDATE products SET image_url = ? WHERE id = ?", (image_url, product_id))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="product_image", urgent=True)
 
 async def delete_product(product_id: int):
     async with get_db() as db:
@@ -831,6 +861,8 @@ async def delete_product(product_id: int):
             """, (row[2], str(row[3]), row[0] or ""))
         await db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="product_delete", urgent=True)
 
 # --- Stock Functions ---
 async def add_stock_items(product_id: int, items_list: list[str]):
@@ -1222,6 +1254,9 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
 
         await db.commit()
 
+        from cloud_backup import schedule_cloud_backup
+        schedule_cloud_backup(reason="wallet_order", urgent=True)
+
         new_balance = round(balance - order["amount"], 2)
         return {
             "success": True,
@@ -1317,6 +1352,9 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
 
             await db.commit()
 
+            from cloud_backup import schedule_cloud_backup
+            schedule_cloud_backup(reason="api_wallet_order", urgent=True)
+
             new_balance = round(balance - total_amount, 2)
             return {
                 "success": True,
@@ -1371,6 +1409,9 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
 
         await db.commit()
 
+        from cloud_backup import schedule_cloud_backup
+        schedule_cloud_backup(reason="local_wallet_order", urgent=True)
+
         new_balance = round(balance - total_amount, 2)
         return {
             "success": True,
@@ -1404,6 +1445,8 @@ async def update_settings(settings_dict: dict):
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value
             """, (k, str(v or "")))
         await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="settings_save", urgent=True)
 
 async def update_setting(key: str, value: str):
     await update_settings({key: value})

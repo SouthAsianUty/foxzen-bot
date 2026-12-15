@@ -139,6 +139,9 @@ def admin_main_menu_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="🎨 Brand Product Banners", callback_data="adm_brand_banners"),
+            InlineKeyboardButton(text="☁️ Cloud Backup", callback_data="adm_backup")
+        ],
+        [
             InlineKeyboardButton(text="🔄 Refresh", callback_data="adm_refresh")
         ]
     ])
@@ -1368,6 +1371,8 @@ async def _save_admin_photo_to_disk(bot: Bot, photo_obj, prefix: str = "img") ->
     fname = f"{prefix}_{uuid.uuid4().hex[:10]}.jpg"
     dest = uploads_dir / fname
     await bot.download(photo_obj, destination=str(dest))
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="banner_upload", urgent=True)
     return f"/uploads/{fname}"
 
 @admin_router.message(AdminProductImageState.waiting_for_image, F.photo)
@@ -2228,6 +2233,50 @@ async def cmd_broadcast(message: Message):
         f"❌ Failed/Blocked: <b>{fail_count} users</b>",
         parse_mode=ParseMode.HTML
     )
+
+# --- 7. Cloud Auto-Backup Vault Controls ---
+def _format_backup_panel_text(st: dict) -> str:
+    snap = st.get("snapshot") or {}
+    vol = "💾 Persistent Volume + ☁️ Cloud Vault" if st.get("persistent_volume") else "☁️ Cloud Vault Auto-Restore"
+    return (
+        f"🔐 <b>Foxzen Cloud Auto-Backup Vault</b>\n"
+        f"<i>Your User Wallets, Reseller APIs, Products, Orders &amp; Banners are auto-saved here so code updates &amp; redeploys NEVER reset your data!</i>\n\n"
+        f"🛡️ <b>Protection Mode:</b> {vol}\n"
+        f"📡 <b>Status:</b> <code>{st.get('last_status', 'Active')}</code>\n"
+        f"🕒 <b>Last Sync:</b> <code>{st.get('last_sync_at') or 'Pending first write'}</code>\n"
+        f"📦 <b>DB Size:</b> <code>{st.get('db_size_kb', 0)} KB</code>\n"
+        f"👥 <b>Snapshot:</b> <code>{snap.get('users', 0)}</code> users (<code>${snap.get('total_wallet', 0.0):.2f}</code> wallets) · "
+        f"<code>{snap.get('providers', 0)}</code> APIs · <code>{snap.get('products', 0)}</code> products\n\n"
+        f"⚠️ <i>Keep the single pinned Vault file in this chat — it updates silently in-place without spam.</i>"
+    )
+
+def _backup_panel_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="☁️ Sync Backup Now", callback_data="adm_backup_now")],
+        [InlineKeyboardButton(text="🔙 Back to Admin Menu", callback_data="adm_menu")]
+    ])
+
+@admin_router.message(Command("backup"))
+async def cmd_admin_backup(message: Message):
+    from cloud_backup import get_backup_status
+    st = get_backup_status()
+    await message.answer(_format_backup_panel_text(st), reply_markup=_backup_panel_kb(), parse_mode=ParseMode.HTML)
+
+@admin_router.callback_query(F.data == "adm_backup")
+async def cb_admin_backup(callback: CallbackQuery):
+    from cloud_backup import get_backup_status
+    st = get_backup_status()
+    await callback.message.edit_text(_format_backup_panel_text(st), reply_markup=_backup_panel_kb(), parse_mode=ParseMode.HTML)
+    await callback.answer()
+
+@admin_router.callback_query(F.data == "adm_backup_now")
+async def cb_admin_backup_now(callback: CallbackQuery):
+    from cloud_backup import sync_backup_to_cloud, get_backup_status
+    await callback.answer("⏳ Syncing Cloud Vault...", show_alert=False)
+    res = await sync_backup_to_cloud(force=True, reason="admin_bot_manual")
+    st = get_backup_status()
+    prefix = "✅ <b>Cloud Backup Synced Successfully!</b>\n\n" if res.get("success") else f"❌ <b>Backup Failed:</b> {res.get('error')}\n\n"
+    await callback.message.edit_text(prefix + _format_backup_panel_text(st), reply_markup=_backup_panel_kb(), parse_mode=ParseMode.HTML)
 
 # --- Real-Time Push Notification Engine ---
 async def send_admin_alert(text: str, reply_markup: Optional[InlineKeyboardMarkup] = None):
