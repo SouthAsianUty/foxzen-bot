@@ -1,6 +1,7 @@
 import random
 import logging
 import os
+import re
 import html
 import json
 from pathlib import Path
@@ -409,6 +410,8 @@ async def _call_send_rich_message(
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
             if local_file_path and os.path.exists(local_file_path):
+                ext = Path(local_file_path).suffix.lower()
+                mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
                 with open(local_file_path, "rb") as f:
                     resp = await client.post(
                         api_url,
@@ -417,7 +420,7 @@ async def _call_send_rich_message(
                             "rich_message": json.dumps(rich_payload),
                             "reply_markup": json.dumps(markup_dict)
                         },
-                        files={"banner_img": (os.path.basename(local_file_path), f, "image/jpeg")}
+                        files={"banner_img": (os.path.basename(local_file_path), f, mime)}
                     )
             else:
                 resp = await client.post(
@@ -436,6 +439,205 @@ async def _call_send_rich_message(
     except Exception as e:
         logger.warning(f"sendRichMessage exception: {e}")
         return False
+
+def _detect_warranty_label(p: dict) -> str:
+    """Extracts a clean short Warranty label for the product table (full notes stay inside 'About this product')."""
+    name = (p.get("name") or "").strip()
+    desc = (p.get("description") or "").strip()
+    instr = (p.get("delivery_instructions") or "").strip()
+    combined = f"{name}\n{desc}\n{instr}".lower()
+
+    if re.search(r"\b(nw|no[\s\-]*warranty|non[\s\-]*warranty)\b", combined):
+        return "No Warranty"
+
+    m = re.search(
+        r"(\d+\s*(?:day|days|d|month|months|m|year|years|yr|yrs|hour|hours|hr|hrs))\s*(?:full\s*)?warranty",
+        combined,
+    )
+    if m:
+        return m.group(1).strip().title()
+
+    m2 = re.search(
+        r"warranty\s*[:\-]?\s*(\d+\s*(?:day|days|month|months|year|years|hour|hours|hr|hrs))",
+        combined,
+    )
+    if m2:
+        return m2.group(1).strip().title()
+
+    if "lifetime warranty" in combined or "lifetime" in name.lower():
+        return "Lifetime"
+    if "full warranty" in combined:
+        return "Full Warranty"
+    if instr and "\n" not in instr and len(instr) <= 26 and not instr.lower().startswith("note"):
+        return instr
+    return "Standard"
+
+def _detect_product_type_label(p: dict) -> str:
+    """Detects a clean short Type label for the product table."""
+    combined = f"{p.get('name') or ''} {p.get('description') or ''}".lower()
+    if any(k in combined for k in ("api key", "api credit", "api balance", "claude api", "codex api", "openai api")):
+        return "API Key / Credits"
+    if any(k in combined for k in ("invite", "family plan", "own mail", "own account", "upgrade")):
+        return "Invite / Upgrade"
+    if any(k in combined for k in ("voucher", "redeem", "coupon", "gift card", "promo code")):
+        return "Redeem Code"
+    if any(k in combined for k in ("license", "serial", "activation key")):
+        return "License Key"
+    return "Ready Account"
+
+def build_product_rich_blocks(p: dict, banner_media: str = None) -> list[dict]:
+    """
+    Builds exact Qamify-style Rich Product Card with:
+    1. Top Banner Image (photo block)
+    2. Big Product Heading (heading size=1)
+    3. Bordered 2-Column Info Table (Price, In stock, Warranty, Type, Delivery, Sold)
+    4. Collapsible '📄 About this product' accordion (details block, collapsed by default)
+    5. Hint + Footer ('🚀 Choose a quantity below to order')
+    """
+    def _cell(rich_text):
+        return {"text": rich_text, "align": "left", "valign": "middle"}
+
+    in_stock = int(p.get("in_stock", 0))
+    is_api = p.get("fulfillment_type") == "API"
+    stock_val = "Unlimited" if (is_api and in_stock >= 999) else str(in_stock)
+    price_val = f"${float(p.get('price', 0.0)):.2f}"
+    warranty_val = _detect_warranty_label(p)
+    type_val = _detect_product_type_label(p)
+    delivery_raw = str(p.get("delivery_type") or "auto").strip().lower()
+    delivery_val = "Manual" if delivery_raw == "manual" else "Automatic"
+    sold_val = str(int(p.get("sold_count") or 0))
+
+    blocks: list[dict] = []
+
+    # 1. Product Image at the very top
+    if banner_media:
+        blocks.append({
+            "type": "photo",
+            "photo": {
+                "type": "photo",
+                "media": banner_media
+            }
+        })
+
+    # 2. Big Product Title Heading
+    prod_name = (p.get("name") or "Digital Product").strip()
+    blocks.append({
+        "type": "heading",
+        "size": 1,
+        "text": prod_name
+    })
+
+    # 3. Bordered 2-Column Specs Table (exact Qamify layout)
+    blocks.append({
+        "type": "table",
+        "is_bordered": True,
+        "is_compact": True,
+        "cells": [
+            [_cell("🏷️ Price"), _cell({"type": "bold", "text": price_val})],
+            [_cell("📈 In stock"), _cell(stock_val)],
+            [_cell("🛡️ Warranty"), _cell(warranty_val)],
+            [_cell("🔑 Type"), _cell(type_val)],
+            [_cell("✅ Delivery"), _cell(delivery_val)],
+            [_cell("🔥 Sold"), _cell(sold_val)],
+        ]
+    })
+
+    # 4. Collapsible 'About this product' accordion (collapsed by default — expands on tap!)
+    desc = (p.get("description") or "").strip()
+    instr = (p.get("delivery_instructions") or "").strip()
+    detail_blocks: list[dict] = []
+
+    if desc:
+        for para in re.split(r"\n{2,}", desc):
+            para_clean = para.strip()
+            if para_clean:
+                detail_blocks.append({"type": "paragraph", "text": para_clean})
+
+    if instr and instr != desc and instr.lower() != "instant auto-delivery. keep your credentials safe.":
+        if detail_blocks:
+            detail_blocks.append({"type": "divider"})
+        detail_blocks.append({
+            "type": "heading",
+            "size": 5,
+            "text": "📋 Instructions & Warranty Notes"
+        })
+        for para in re.split(r"\n{2,}", instr):
+            para_clean = para.strip()
+            if para_clean:
+                detail_blocks.append({"type": "paragraph", "text": para_clean})
+
+    if not detail_blocks:
+        detail_blocks.append({
+            "type": "paragraph",
+            "text": "Instant 24/7 digital delivery powered by Foxzen Digital Store."
+        })
+
+    blocks.append({
+        "type": "details",
+        "summary": {"type": "bold", "text": "📄 About this product"},
+        "blocks": detail_blocks
+    })
+
+    # 5. Helper hint & footer
+    blocks.append({
+        "type": "paragraph",
+        "text": 'Tap "About this product" to view the description.'
+    })
+
+    blocks.append({
+        "type": "footer",
+        "text": "🚀 Choose a quantity below to order"
+    })
+
+    return blocks
+
+async def send_product_rich_card(
+    callback: CallbackQuery,
+    p: dict,
+    banner: str,
+    reply_markup: InlineKeyboardMarkup
+):
+    """Sends the native Qamify-style Rich Product Card with photo & collapsible 'About this product'."""
+    chat_id = callback.message.chat.id
+    bot_token = callback.bot.token
+
+    # Remove previous menu message cleanly
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
+    local_file = None
+    banner_media = None
+    if banner:
+        if isinstance(banner, str) and os.path.exists(banner):
+            local_file = banner
+            banner_media = "attach://banner_img"
+        else:
+            banner_media = banner
+
+    # Attempt 1: Native Rich Message WITH product image + bordered table + collapsible details
+    blocks = build_product_rich_blocks(p, banner_media=banner_media)
+    if await _call_send_rich_message(bot_token, chat_id, blocks, reply_markup, local_file_path=local_file):
+        return
+
+    # Attempt 2: Retry Rich Message with local Foxzen fallback banner (if custom image URL failed)
+    default_local = Path(__file__).resolve().parent.parent / "foxzen_banner.jpg"
+    if default_local.exists() and str(default_local) != local_file:
+        retry_blocks = build_product_rich_blocks(p, banner_media="attach://banner_img")
+        if await _call_send_rich_message(bot_token, chat_id, retry_blocks, reply_markup, local_file_path=str(default_local)):
+            return
+
+    # Attempt 3: Rich Message without photo
+    no_photo_blocks = build_product_rich_blocks(p, banner_media=None)
+    if await _call_send_rich_message(bot_token, chat_id, no_photo_blocks, reply_markup, local_file_path=None):
+        return
+
+    # Attempt 4: Standard photo/text fallback (safely capped under 1000 chars for sendPhoto)
+    caption = format_qamify_product_caption(p)
+    if len(caption) > 980:
+        caption = caption[:977] + "..."
+    await send_photo_card(callback, banner, caption, reply_markup)
 
 async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str):
     """Sends the native Qamify-style Rich Message welcome card with bordered table & banner."""
@@ -1006,7 +1208,6 @@ async def cb_product_detail(callback: CallbackQuery):
         await send_or_edit_message(callback.message, text, reply_markup=kb)
         return
     
-    caption = format_qamify_product_caption(p)
     # If this product belongs to a multi-plan brand, Back returns to that brand's plans list
     back_cb = "nav_products"
     slug, _ = detect_product_brand(p.get("name", ""))
@@ -1017,7 +1218,7 @@ async def cb_product_detail(callback: CallbackQuery):
             back_cb = f"brand_{slug}"
     kb = product_detail_keyboard(p, back_callback=back_cb)
     banner = await resolve_product_banner(p)
-    await send_photo_card(callback, banner, caption, kb)
+    await send_product_rich_card(callback, p, banner, kb)
     await callback.answer()
 
 @router.callback_query(F.data.startswith("out_of_stock_"))
@@ -1152,7 +1353,7 @@ async def cb_custom_quantity(callback: CallbackQuery, state: FSMContext):
         f"📊 <b>Stock Available:</b> <code>{in_stock}</code>\n\n"
         f"✍️ <i>Please send the quantity number you want to purchase (1 to {in_stock}):</i>"
     )
-    await callback.message.edit_text(prompt_text, reply_markup=custom_quantity_keyboard(p_id))
+    await send_or_edit_message(callback.message, prompt_text, reply_markup=custom_quantity_keyboard(p_id))
     await callback.answer()
 
 @router.message(OrderState.waiting_for_quantity)

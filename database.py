@@ -746,7 +746,8 @@ async def get_product(product_id: int):
                    CASE 
                        WHEN p.fulfillment_type = 'API' THEN COALESCE(p.api_stock, 0)
                        ELSE (SELECT COUNT(*) FROM stock_items s WHERE s.product_id = p.id AND s.is_sold = 0)
-                   END as in_stock
+                   END as in_stock,
+                   COALESCE((SELECT SUM(COALESCE(o.quantity, 1)) FROM orders o WHERE o.product_id = p.id AND o.status = 'COMPLETED'), 0) as sold_count
             FROM products p
             LEFT JOIN categories c ON p.category_id = c.id
             LEFT JOIN providers prv ON p.provider_id = prv.id

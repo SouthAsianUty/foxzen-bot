@@ -405,42 +405,57 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def product_detail_keyboard(product: dict, back_callback: str = None):
-    """Detailed product view keyboard with Buy Now leading to quantity selection (no categories)"""
+    """Qamify-style quantity selector keyboard directly beneath the Rich Product Card."""
     buttons = []
     p_id = product["id"]
-    in_stock = product.get("in_stock", 0) > 0
+    in_stock = int(product.get("in_stock", 0))
+    unit_price = float(product.get("price", 0.0))
     back_target = back_callback or "nav_products"
-    back_label = "🔴 ⬅️ Back to Plans" if (back_callback and back_callback.startswith("brand_")) else "🔴 ⬅️ Back to Shop"
-    
-    if in_stock:
-        buttons.append([
+    back_label = "⬅️ Back to Plans" if (back_callback and back_callback.startswith("brand_")) else "⬅️ Back to Shop"
+
+    if in_stock > 0:
+        # Row 1: Fast 1-tap quantity buttons (1x, 2x, 5x depending on available stock)
+        qty_choices = [1]
+        for q in (2, 5):
+            if in_stock >= q:
+                qty_choices.append(q)
+        qty_row = [
             InlineKeyboardButton(
-                text=f"🟡 🛍️ Buy Now (${product['price']} USDT)",
-                callback_data=f"selectqty_{p_id}_1",
-                style="primary"
+                text=f"🛒 {q}x · ${unit_price * q:.2f}",
+                callback_data=f"pickqty_{p_id}_{q}",
+                style="success" if q == 1 else "primary"
             )
-        ])
-        buttons.append([
-            InlineKeyboardButton(
-                text="🔵 👛 Pay with Wallet",
-                callback_data=f"selectqty_{p_id}_1",
-                style="primary"
-            ),
-            InlineKeyboardButton(
-                text="🟡 💳 Binance Pay",
-                callback_data=f"selectqty_{p_id}_1",
-                style="primary"
-            )
-        ])
+            for q in qty_choices
+        ]
+        buttons.append(qty_row)
+
+        # Row 2: Custom Quantity (and Buy All if stock > 1 and reasonable)
+        if in_stock > 1:
+            row2 = [
+                InlineKeyboardButton(
+                    text="✏️ Custom Quantity",
+                    callback_data=f"customqty_{p_id}",
+                    style="primary"
+                )
+            ]
+            if in_stock <= 100:
+                row2.append(
+                    InlineKeyboardButton(
+                        text=f"📦 All ({in_stock})",
+                        callback_data=f"pickqty_{p_id}_{in_stock}",
+                        style="primary"
+                    )
+                )
+            buttons.append(row2)
     else:
         buttons.append([
             InlineKeyboardButton(
-                text="❌ ⚠️ Out of Stock (Check back later)",
+                text="❌ Out of Stock (Check back later)",
                 callback_data=f"out_of_stock_{p_id}",
                 style="danger"
             )
         ])
-        
+
     buttons.append([
         InlineKeyboardButton(text=back_label, callback_data=back_target, style="danger"),
         InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
