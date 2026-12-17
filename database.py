@@ -696,7 +696,7 @@ async def get_processing_api_orders() -> list:
     """Returns Qamify/API orders awaiting asynchronous supplier delivery (status = 'PROCESSING')."""
     async with get_db() as db:
         cursor = await db.execute("""
-            SELECT o.*, p.provider_id
+            SELECT o.*, p.provider_id, p.delivery_instructions
             FROM orders o
             JOIN products p ON o.product_id = p.id
             WHERE o.status = 'PROCESSING' AND o.provider_order_id IS NOT NULL AND o.provider_order_id != ''
@@ -927,9 +927,10 @@ async def create_order(order_id: str, telegram_id: int, product_id: int, product
 async def get_order(order_id: str):
     async with get_db() as db:
         cursor = await db.execute("""
-            SELECT o.*, u.username, u.first_name 
+            SELECT o.*, u.username, u.first_name, p.delivery_instructions
             FROM orders o
             LEFT JOIN users u ON o.telegram_id = u.telegram_id
+            LEFT JOIN products p ON o.product_id = p.id
             WHERE o.order_id = ?
         """, (order_id,))
         row = await cursor.fetchone()
@@ -1204,6 +1205,7 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
                 "success": True,
                 "order": order,
                 "delivered_data": delivered_data,
+                "delivery_instructions": (product.get("delivery_instructions") or "") if product else "",
                 "amount": order["amount"],
                 "remaining_balance": new_balance,
                 "is_pending": is_pending_delivery,
@@ -1263,6 +1265,7 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
             "success": True,
             "order": order,
             "delivered_data": delivered_data,
+            "delivery_instructions": (product.get("delivery_instructions") or "") if product else "",
             "amount": order["amount"],
             "remaining_balance": new_balance
         }
@@ -1364,6 +1367,7 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
                 "amount": total_amount,
                 "remaining_balance": new_balance,
                 "delivered_data": delivered_data,
+                "delivery_instructions": product.get("delivery_instructions") or "",
                 "quantity": quantity,
                 "provider_name": provider.get("name"),
                 "provider_order_id": prov_order_id,
@@ -1421,6 +1425,7 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
             "amount": total_amount,
             "remaining_balance": new_balance,
             "delivered_data": delivered_data,
+            "delivery_instructions": product.get("delivery_instructions") or "",
             "quantity": quantity,
             "is_reseller_api": False
         }

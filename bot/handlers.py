@@ -62,6 +62,7 @@ from bot.keyboards import (
     confirm_wallet_payorder_keyboard,
     insufficient_wallet_keyboard,
     delivery_success_keyboard,
+    clean_product_instructions,
     quantity_selection_keyboard,
     payment_selection_keyboard,
     custom_quantity_keyboard
@@ -265,23 +266,32 @@ async def build_welcome_text(user_id: int, bot_username: str = BOT_USERNAME, pro
 async def deliver_order_to_user(message_or_query, order: dict, stock_data: str, bot):
     qty = int(order.get("quantity") or 1)
     qty_str = f"🔢 <b>Quantity:</b> <code>{qty}x</code>\n" if qty > 1 else ""
+    prod_instr = clean_product_instructions(order.get("delivery_instructions"))
+    if not prod_instr and order.get("product_id"):
+        prod = await get_product(order["product_id"])
+        prod_instr = clean_product_instructions((prod or {}).get("delivery_instructions"))
+    instr_block = (
+        f"📋 <b>Instructions:</b>\n<blockquote>{html.escape(prod_instr)}</blockquote>\n\n"
+        if prod_instr
+        else "📋 <b>Instructions:</b>\n<i>Please keep your credentials safe. If you need any assistance, contact our support team.</i>\n\n"
+    )
     delivery_text = (
         f"🎉 <b>Payment Verified Successfully!</b>\n\n"
         f"Order ID: <b>#{order['order_id']}</b>\n"
-        f"Product: <b>{order['product_name']}</b>\n"
+        f"Product: <b>{html.escape(str(order['product_name']))}</b>\n"
         f"{qty_str}\n"
         f"🔑 <b>Your Login Details / Product Key:</b>\n"
-        f"<code>{stock_data}</code>\n\n"
-        f"📋 <b>Instructions & Warranty:</b>\n"
-        f"<i>Please keep your credentials safe. If you need any assistance, contact our support team.</i>\n\n"
+        f"<code>{html.escape(str(stock_data))}</code>\n\n"
+        f"{instr_block}"
         f"Thank you for your purchase!"
     )
     user_id = order["telegram_id"]
+    kb = delivery_success_keyboard(order["order_id"], credentials=stock_data, instructions=prod_instr)
     try:
         await bot.send_message(
             chat_id=user_id,
             text=delivery_text,
-            reply_markup=single_order_view_keyboard(order["order_id"], "COMPLETED")
+            reply_markup=kb
         )
     except Exception as e:
         logger.error(f"Error sending delivery to user {user_id}: {e}")
@@ -1483,23 +1493,29 @@ async def cb_confirm_buywallet(callback: CallbackQuery):
         return
     
     order_id = res["order_id"]
+    prod_instr = clean_product_instructions(res.get("delivery_instructions"))
+    instr_block = (
+        f"📋 <b>Instructions:</b>\n<blockquote>{html.escape(prod_instr)}</blockquote>"
+        if prod_instr
+        else "📋 <b>Instructions:</b>\n<i>Please keep your credentials safe. You can also view this anytime under <b>📦 Purchase History</b>.</i>"
+    )
     delivery_text = (
         f"🎉 <b>Purchase Successful via Wallet!</b>\n\n"
         f"📦 <b>Order ID:</b> <code>#{order_id}</code>\n"
-        f"🛍️ <b>Product:</b> {res['product_name']}\n"
+        f"🛍️ <b>Product:</b> {html.escape(str(res['product_name']))}\n"
         f"🔢 <b>Quantity:</b> <code>{qty}x</code>\n"
         f"💵 <b>Amount Paid:</b> <code>${res['amount']} USDT</code>\n"
         f"💰 <b>Remaining Wallet Balance:</b> <code>${res['remaining_balance']:.2f} USDT</code>\n\n"
         f"🔑 <b>Your Login Details / Credentials:</b>\n"
-        f"<code>{res['delivered_data']}</code>\n\n"
-        f"📋 <b>Instructions:</b>\n"
-        f"<i>Please keep your credentials safe. You can also view this anytime under <b>📦 Purchase History</b>.</i>"
+        f"<code>{html.escape(str(res['delivered_data']))}</code>\n\n"
+        f"{instr_block}"
     )
+    kb = delivery_success_keyboard(order_id, credentials=res['delivered_data'], instructions=prod_instr)
     try:
-        await callback.message.edit_text(delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=res['delivered_data']))
+        await callback.message.edit_text(delivery_text, reply_markup=kb)
     except Exception as e:
         logger.warning(f"Error editing message with delivery keyboard: {e}, falling back to safe keyboard")
-        await callback.message.edit_text(delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=None))
+        await send_or_edit_message(callback.message, delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=None, instructions=None))
     await callback.answer("Purchase successful!")
     
     # Notify Admin (via @foxzenadmin_bot + Store Bot)
@@ -1592,22 +1608,28 @@ async def cb_confirm_payorder(callback: CallbackQuery):
             await callback.answer(f"Error: {res.get('error')}", show_alert=True)
         return
         
+    prod_instr = clean_product_instructions(res.get("delivery_instructions"))
+    instr_block = (
+        f"📋 <b>Instructions:</b>\n<blockquote>{html.escape(prod_instr)}</blockquote>"
+        if prod_instr
+        else "📋 <b>Instructions:</b>\n<i>Please keep your credentials safe. You can also view this anytime under <b>📦 Purchase History</b>.</i>"
+    )
     delivery_text = (
         f"🎉 <b>Payment Successful via Wallet!</b>\n\n"
         f"📦 <b>Order ID:</b> <code>#{order_id}</code>\n"
-        f"🛍️ <b>Product:</b> {res['order']['product_name']}\n"
+        f"🛍️ <b>Product:</b> {html.escape(str(res['order']['product_name']))}\n"
         f"💵 <b>Amount Paid:</b> <code>${res['amount']} USDT</code>\n"
         f"💰 <b>Remaining Wallet Balance:</b> <code>${res['remaining_balance']:.2f} USDT</code>\n\n"
         f"🔑 <b>Your Login Details / Credentials:</b>\n"
-        f"<code>{res['delivered_data']}</code>\n\n"
-        f"📋 <b>Instructions:</b>\n"
-        f"<i>Please keep your credentials safe. You can also view this anytime under <b>📦 Purchase History</b>.</i>"
+        f"<code>{html.escape(str(res['delivered_data']))}</code>\n\n"
+        f"{instr_block}"
     )
+    kb = delivery_success_keyboard(order_id, credentials=res['delivered_data'], instructions=prod_instr)
     try:
-        await callback.message.edit_text(delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=res['delivered_data']))
+        await callback.message.edit_text(delivery_text, reply_markup=kb)
     except Exception as e:
         logger.warning(f"Error editing message with delivery keyboard: {e}, falling back to safe keyboard")
-        await callback.message.edit_text(delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=None))
+        await send_or_edit_message(callback.message, delivery_text, reply_markup=delivery_success_keyboard(order_id, credentials=None, instructions=None))
     await callback.answer("Payment completed!")
     
     try:
@@ -1924,12 +1946,17 @@ async def cb_view_single_order(callback: CallbackQuery):
         f"✅ <b>Status:</b> Completed & Delivered\n\n"
     )
 
+    prod_instr = clean_product_instructions(order.get("delivery_instructions"))
     if order.get("delivered_data"):
+        instr_part = (
+            f"📋 <b>Instructions:</b>\n<blockquote>{html.escape(prod_instr)}</blockquote>"
+            if prod_instr
+            else "📋 <b>Instructions:</b>\n<i>Please store your credentials safely. If you encounter any issue, contact support.</i>"
+        )
         text += (
             f"🔑 <b>Login Credentials / Account Key:</b>\n"
-            f"<code>{order['delivered_data']}</code>\n\n"
-            f"📋 <b>Instructions:</b>\n"
-            f"<i>Please store your credentials safely. If you encounter any issue, contact support.</i>"
+            f"<code>{html.escape(str(order['delivered_data']))}</code>\n\n"
+            f"{instr_part}"
         )
 
     pay_id = await get_setting("binance_pay_id", "717053382")
@@ -1939,7 +1966,46 @@ async def cb_view_single_order(callback: CallbackQuery):
             order_id,
             order["status"],
             pay_id,
-            credentials=order.get("delivered_data")
+            credentials=order.get("delivered_data"),
+            instructions=prod_instr
         )
     )
     await callback.answer()
+
+@router.callback_query(F.data.startswith("copylogin_"))
+async def cb_copy_login_details(callback: CallbackQuery):
+    """Fallback 1-tap copy message when Login Details exceed Telegram's 256-char CopyTextButton limit."""
+    order_id = callback.data.replace("copylogin_", "", 1).strip()
+    order = await get_order(order_id)
+    if not order or int(order["telegram_id"]) != callback.from_user.id:
+        await callback.answer("Order not found.", show_alert=True)
+        return
+    creds = (order.get("delivered_data") or "").strip()
+    if not creds:
+        await callback.answer("No login details found for this order.", show_alert=True)
+        return
+    await callback.message.answer(
+        f"🔑 <b>Login Details (#{html.escape(order_id)})</b>\n"
+        f"<i>Tap the box below to copy:</i>\n"
+        f"<pre>{html.escape(creds[:3900])}</pre>"
+    )
+    await callback.answer("Login details ready to copy!")
+
+@router.callback_query(F.data.startswith("copyinstr_"))
+async def cb_copy_instructions(callback: CallbackQuery):
+    """Fallback 1-tap copy message when Product Instructions exceed Telegram's 256-char CopyTextButton limit."""
+    order_id = callback.data.replace("copyinstr_", "", 1).strip()
+    order = await get_order(order_id)
+    if not order or int(order["telegram_id"]) != callback.from_user.id:
+        await callback.answer("Order not found.", show_alert=True)
+        return
+    instr = clean_product_instructions(order.get("delivery_instructions"))
+    if not instr:
+        await callback.answer("No instructions for this product.", show_alert=True)
+        return
+    await callback.message.answer(
+        f"📋 <b>Instructions (#{html.escape(order_id)})</b>\n"
+        f"<i>Tap the box below to copy:</i>\n"
+        f"<pre>{html.escape(instr[:3900])}</pre>"
+    )
+    await callback.answer("Instructions ready to copy!")

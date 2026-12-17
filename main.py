@@ -166,13 +166,27 @@ async def live_stock_sync_loop():
                     continue
                 if st.get("status") == "completed" and st.get("delivered_data"):
                     await complete_order(ord_row["order_id"], st["delivered_data"])
+                    import html as _html
+                    from bot.keyboards import delivery_success_keyboard, clean_product_instructions
+                    prod_instr = clean_product_instructions(ord_row.get("delivery_instructions"))
+                    instr_block = (
+                        f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>"
+                        if prod_instr else ""
+                    )
+                    deliv_kb = delivery_success_keyboard(
+                        ord_row["order_id"],
+                        credentials=st["delivered_data"],
+                        instructions=prod_instr
+                    )
                     await send_user_notification(
                         ord_row["telegram_id"],
                         f"🎉 <b>Order Delivered!</b>\n\n"
                         f"Order ID: <b>#{ord_row['order_id']}</b>\n"
-                        f"Product: <b>{ord_row['product_name']}</b>\n\n"
-                        f"🔑 <b>Your Credentials / Details:</b>\n"
-                        f"<code>{st['delivered_data']}</code>"
+                        f"Product: <b>{_html.escape(str(ord_row['product_name']))}</b>\n\n"
+                        f"🔑 <b>Your Login Details / Credentials:</b>\n"
+                        f"<code>{_html.escape(str(st['delivered_data']))}</code>"
+                        f"{instr_block}",
+                        reply_markup=deliv_kb
                     )
                     await notify_admin(
                         f"✅ <b>Deferred Supplier Order Delivered</b>\n"

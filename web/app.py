@@ -334,16 +334,28 @@ async def approve_order_action(order_id: str, admin: str = Depends(get_current_a
     # Mark completed in DB
     await complete_order(order_id, delivered_data=stock_item)
 
-    # Dispatch to Telegram Bot
+    # Dispatch to Telegram Bot with separate Copy Login Details + Copy Instructions buttons
+    import html as _html
+    from bot.keyboards import delivery_success_keyboard, clean_product_instructions
+    prod_instr = clean_product_instructions(order.get("delivery_instructions"))
+    instr_block = (
+        f"📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>\n\n"
+        if prod_instr else ""
+    )
     delivery_text = (
         f"🎉 <b>Payment Approved by Admin!</b>\n\n"
         f"Order ID: <b>#{order['order_id']}</b>\n"
-        f"Product: <b>{order['product_name']}</b>\n\n"
+        f"Product: <b>{_html.escape(str(order['product_name']))}</b>\n\n"
         f"🔑 <b>Your Login Details / Credentials:</b>\n"
-        f"<code>{stock_item}</code>\n\n"
+        f"<code>{_html.escape(str(stock_item))}</code>\n\n"
+        f"{instr_block}"
         f"Thank you for shopping with Foxzen Store!"
     )
-    await send_user_notification(order["telegram_id"], delivery_text)
+    await send_user_notification(
+        order["telegram_id"],
+        delivery_text,
+        reply_markup=delivery_success_keyboard(order_id, credentials=stock_item, instructions=prod_instr)
+    )
 
     msg = f"Order #{order_id} approved"
     if fulfil_res.get("is_api"):
@@ -392,14 +404,26 @@ async def verify_binance_action(order_id: str, admin: str = Depends(get_current_
             
         stock_item = fulfil_res["delivered_data"]
         await complete_order(order_id, delivered_data=stock_item)
+        import html as _html
+        from bot.keyboards import delivery_success_keyboard, clean_product_instructions
+        prod_instr = clean_product_instructions(order.get("delivery_instructions"))
+        instr_block = (
+            f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>"
+            if prod_instr else ""
+        )
         delivery_text = (
             f"🎉 <b>Binance Payment Verified!</b>\n\n"
             f"Order ID: <b>#{order['order_id']}</b>\n"
-            f"Product: <b>{order['product_name']}</b>\n\n"
-            f"🔑 <b>Your Credentials:</b>\n"
-            f"<code>{stock_item}</code>\n"
+            f"Product: <b>{_html.escape(str(order['product_name']))}</b>\n\n"
+            f"🔑 <b>Your Login Details / Credentials:</b>\n"
+            f"<code>{_html.escape(str(stock_item))}</code>"
+            f"{instr_block}"
         )
-        await send_user_notification(order["telegram_id"], delivery_text)
+        await send_user_notification(
+            order["telegram_id"],
+            delivery_text,
+            reply_markup=delivery_success_keyboard(order_id, credentials=stock_item, instructions=prod_instr)
+        )
         return RedirectResponse(url=f"/orders?alert=Verified+on+Binance!+Order+%23{order_id}+delivered", status_code=status.HTTP_303_SEE_OTHER)
     else:
         err = result.get("error", "Transaction could not be verified on Binance.")

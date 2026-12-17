@@ -361,14 +361,23 @@ async def cb_admin_check_binance_order(callback: CallbackQuery):
         if fulfil_res.get("success"):
             delivered_data = fulfil_res["delivered_data"]
             await complete_order(oid, delivered_data=delivered_data)
+            import html as _html
+            from bot.keyboards import delivery_success_keyboard, clean_product_instructions
+            prod_instr = clean_product_instructions(order.get("delivery_instructions"))
+            instr_block = (
+                f"📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>\n\n"
+                if prod_instr else ""
+            )
             await send_user_notification(
                 order["telegram_id"],
                 f"🎉 <b>Payment Verified via Binance Pay!</b>\n\n"
                 f"Order: <b>#{oid}</b>\n"
-                f"Product: <b>{order['product_name']}</b>\n\n"
+                f"Product: <b>{_html.escape(str(order['product_name']))}</b>\n\n"
                 f"🔑 <b>Your Delivered Credentials:</b>\n"
-                f"<code>{delivered_data}</code>\n\n"
-                f"<i>Thank you for your purchase!</i>"
+                f"<code>{_html.escape(str(delivered_data))}</code>\n\n"
+                f"{instr_block}"
+                f"<i>Thank you for your purchase!</i>",
+                reply_markup=delivery_success_keyboard(oid, credentials=delivered_data, instructions=prod_instr)
             )
             await callback.answer("✅ Verified & Delivered successfully!", show_alert=True)
             callback.data = f"adm_ord_{oid}"
@@ -390,12 +399,21 @@ async def cb_admin_approve_order(callback: CallbackQuery):
         # Notify customer on store bot
         order = await get_order(oid)
         if order:
+            import html as _html
+            from bot.keyboards import delivery_success_keyboard, clean_product_instructions
+            prod_instr = clean_product_instructions(order.get("delivery_instructions"))
+            instr_block = (
+                f"📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>\n\n"
+                if prod_instr else ""
+            )
             await send_user_notification(
                 order["telegram_id"],
                 f"🎉 <b>Order #{oid} Approved!</b>\n\n"
-                f"🛍️ <b>Product:</b> {order['product_name']}\n\n"
-                f"🔑 <b>Your Credentials:</b>\n<code>{res['delivered_data']}</code>\n\n"
-                f"<i>Thank you for shopping with us!</i>"
+                f"🛍️ <b>Product:</b> {_html.escape(str(order['product_name']))}\n\n"
+                f"🔑 <b>Your Login Details / Credentials:</b>\n<code>{_html.escape(str(res['delivered_data']))}</code>\n\n"
+                f"{instr_block}"
+                f"<i>Thank you for shopping with us!</i>",
+                reply_markup=delivery_success_keyboard(oid, credentials=res['delivered_data'], instructions=prod_instr)
             )
     else:
         await callback.answer(f"❌ Failed: {res.get('error')}", show_alert=True)

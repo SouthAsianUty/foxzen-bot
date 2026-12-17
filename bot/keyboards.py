@@ -665,19 +665,90 @@ def insufficient_wallet_keyboard(product_id: int = None, order_id: str = None, q
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def delivery_success_keyboard(order_id: str, credentials: str = None):
-    """Buttons shown after instant delivery"""
-    buttons = []
+_GENERIC_INSTRUCTIONS = {
+    "instant auto-delivery. keep your credentials safe.",
+    "delivery format: account credentials / license key. do not change login details.",
+    "full warranty coverage & instant replacement",
+}
+
+def clean_product_instructions(raw: str) -> str:
+    """Returns real product instructions text, or '' if empty / generic boilerplate."""
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    if text.lower() in _GENERIC_INSTRUCTIONS:
+        return ""
+    return text
+
+def _build_copy_rows(order_id: str, credentials: str = None, instructions: str = None) -> list:
+    """
+    Builds up to 2 separate copy buttons for the buyer:
+      1. '📋 Copy Login Details' (always shown when delivered credentials exist)
+      2. '📋 Copy Instructions' (shown ONLY if the product has real instructions)
+    Uses Telegram's native 1-tap CopyTextButton for <= 256 chars, and seamless
+    callback copy-card fallback for longer (> 256 chars) multi-account/long texts.
+    """
+    rows = []
     if credentials:
-        clean_copy = str(credentials).strip()
-        # Telegram CopyTextButton only accepts 1-256 characters without carriage returns
-        if 0 < len(clean_copy) <= 256 and "\n" not in clean_copy:
+        clean_cred = str(credentials).replace("\r\n", "\n").replace("\r", "\n").strip()
+        if clean_cred and not clean_cred.startswith("⏳"):
+            if len(clean_cred) <= 256:
+                try:
+                    rows.append([
+                        InlineKeyboardButton(
+                            text="📋 Copy Login Details",
+                            copy_text=CopyTextButton(text=clean_cred)
+                        )
+                    ])
+                except Exception:
+                    rows.append([
+                        InlineKeyboardButton(
+                            text="📋 Copy Login Details",
+                            callback_data=f"copylogin_{order_id}",
+                            style="success"
+                        )
+                    ])
+            else:
+                rows.append([
+                    InlineKeyboardButton(
+                        text="📋 Copy Login Details",
+                        callback_data=f"copylogin_{order_id}",
+                        style="success"
+                    )
+                ])
+
+    clean_instr = clean_product_instructions(instructions)
+    if clean_instr:
+        clean_instr_norm = clean_instr.replace("\r\n", "\n").replace("\r", "\n").strip()
+        if len(clean_instr_norm) <= 256:
             try:
-                buttons.append([
-                    InlineKeyboardButton(text="📋 Copy Credentials", copy_text=CopyTextButton(text=clean_copy))
+                rows.append([
+                    InlineKeyboardButton(
+                        text="📋 Copy Instructions",
+                        copy_text=CopyTextButton(text=clean_instr_norm)
+                    )
                 ])
             except Exception:
-                pass
+                rows.append([
+                    InlineKeyboardButton(
+                        text="📋 Copy Instructions",
+                        callback_data=f"copyinstr_{order_id}",
+                        style="primary"
+                    )
+                ])
+        else:
+            rows.append([
+                InlineKeyboardButton(
+                    text="📋 Copy Instructions",
+                    callback_data=f"copyinstr_{order_id}",
+                    style="primary"
+                )
+            ])
+    return rows
+
+def delivery_success_keyboard(order_id: str, credentials: str = None, instructions: str = None):
+    """Buttons shown after order delivery: Copy Login Details + Copy Instructions (if available)."""
+    buttons = _build_copy_rows(order_id, credentials=credentials, instructions=instructions)
     buttons.append([
         InlineKeyboardButton(
             text="📦 View in Purchase History",
@@ -746,13 +817,17 @@ def my_orders_keyboard(orders: list):
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def single_order_view_keyboard(order_id: str, status: str, pay_id: str = "717053382", credentials: str = None):
+def single_order_view_keyboard(
+    order_id: str,
+    status: str,
+    pay_id: str = "717053382",
+    credentials: str = None,
+    instructions: str = None
+):
     """Action for a specific order view"""
     buttons = []
     if status == "COMPLETED" and credentials:
-        buttons.append([
-            InlineKeyboardButton(text="📋 Copy Credentials", copy_text=CopyTextButton(text=str(credentials)))
-        ])
+        buttons.extend(_build_copy_rows(order_id, credentials=credentials, instructions=instructions))
     elif status == "PENDING_PAYMENT":
         buttons.append([
             InlineKeyboardButton(text="📋 Copy Binance ID", copy_text=CopyTextButton(text=str(pay_id)))
