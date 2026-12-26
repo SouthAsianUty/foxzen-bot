@@ -361,37 +361,55 @@ def detect_product_brand(product_name: str):
             return slug, title
     return None, None
 
+VPN_SUB_SLUGS = {"nordvpn", "expressvpn", "surfshark", "proton"}
+
 def group_products_by_brand(products: list):
     """
-    Groups products like @Qamify_bot:
-    - Brands with 2+ live plans -> single brand folder button (e.g. '🤖 ChatGPT (3 plans • from $2.00)')
-    - Products with 1 live plan -> direct product button on the same 1-page shop
+    Groups products cleanly into multi-plan brand folders + single-plan products:
+    - VPN brands (NordVPN, ExpressVPN, Surfshark, Proton) group under 'VPNs' when 2+ VPN plans exist
+    - Brands with 2+ plans -> single brand folder button (e.g. 'ChatGPT ▸ 6 Plans · $1.49–$6.99 · 8 left')
+    - Products with 1 plan -> direct product button on the same 1-page shop
+    - Excludes any supplier dummy test items ('API Orders Test')
     Returns (brand_groups_list, single_products_list, brand_map)
     """
     buckets = {}
     singles = []
+    vpn_items = []
     for p in products:
+        low_nm = str(p.get("name") or "").strip().lower()
+        if low_nm in ("api orders test", "api test", "test api order") or "api orders test" in low_nm:
+            continue
         slug, title = detect_product_brand(p.get("name", ""))
-        if slug:
+        if slug in VPN_SUB_SLUGS:
+            vpn_items.append(p)
+        elif slug:
             if slug not in buckets:
                 buckets[slug] = {"slug": slug, "title": title, "items": []}
             buckets[slug]["items"].append(p)
         else:
             singles.append(p)
 
+    if len(vpn_items) >= 2:
+        buckets["vpn"] = {"slug": "vpn", "title": "VPNs", "items": vpn_items}
+    elif vpn_items:
+        singles.extend(vpn_items)
+
     multi_groups = []
     brand_map = {}
     for slug, info in buckets.items():
-        items = sorted(info["items"], key=lambda x: float(x.get("price", 0.0)))
+        items = sorted(info["items"], key=lambda x: (0 if int(x.get("in_stock", 0)) > 0 else 1, float(x.get("price", 0.0))))
         if len(items) >= 2:
             info["items"] = items
-            info["min_price"] = float(items[0].get("price", 0.0))
+            info["min_price"] = min(float(x.get("price", 0.0)) for x in items)
             info["total_stock"] = sum(int(x.get("in_stock", 0)) for x in items)
             multi_groups.append(info)
             brand_map[slug] = info
         else:
             singles.extend(items)
 
+    # Sort so in-stock groups & products appear cleanly first, sold-out cleanly after
+    multi_groups.sort(key=lambda g: (0 if g["total_stock"] > 0 else 1, -len(g["items"]), g["title"]))
+    singles.sort(key=lambda x: (0 if int(x.get("in_stock", 0)) > 0 else 1, float(x.get("price", 0.0))))
     return multi_groups, singles, brand_map
 
 def _fmt_price_compact(val: float) -> str:
@@ -402,18 +420,26 @@ def _fmt_price_compact(val: float) -> str:
     return f"${s}"
 
 def grouped_shop_keyboard(products: list):
-    """1-Page Shop with real brand custom_emoji_id logos on every button."""
+    """1-Page Full-Catalog Shop with real animated custom_emoji_id logos on every button."""
     multi_groups, singles, _ = group_products_by_brand(products)
     buttons = []
 
-    # 1. Multi-plan brand folders first (ChatGPT, Claude API, Codex API, CapCut, Prime Video, etc.)
+    # 1. Multi-plan brand folders (ChatGPT, Claude API, Codex API, CapCut, Prime Video, VPNs, etc.)
     for grp in multi_groups:
         count = len(grp["items"])
         min_p = grp["min_price"]
         max_p = max(float(x.get("price", 0.0)) for x in grp["items"])
         price_range = _fmt_price_compact(min_p) if abs(max_p - min_p) < 0.005 else f"{_fmt_price_compact(min_p)}–{_fmt_price_compact(max_p)}"
         total_stock = grp["total_stock"]
-        stock_str = "In stock" if total_stock >= 999 else f"{total_stock} left"
+        if total_stock <= 0:
+            stock_str = "Sold out"
+            btn_style = "danger"
+        elif total_stock >= 999:
+            stock_str = "In stock"
+            btn_style = "primary"
+        else:
+            stock_str = f"{total_stock} left"
+            btn_style = "primary"
         clean_brand = _strip_button_prefix_emoji(grp["title"])
         label = f"{clean_brand} ▸ {count} Plans · {price_range} · {stock_str}"
         icon_id = get_brand_custom_emoji_id(slug=grp["slug"])
@@ -421,7 +447,7 @@ def grouped_shop_keyboard(products: list):
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"brand_{grp['slug']}",
-                style="primary",
+                style=btn_style,
                 icon_custom_emoji_id=icon_id
             )
         ])
@@ -434,14 +460,22 @@ def grouped_shop_keyboard(products: list):
         is_api = p.get("fulfillment_type") == "API"
         raw_name = str(p.get("name") or "").strip()
         name_clean = _strip_button_prefix_emoji(raw_name)
-        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
-        label = f"{name_clean} · ${price:.2f} · {stock_str}"
         icon_id = get_brand_custom_emoji_id(product_name=raw_name)
+        if in_stock <= 0:
+            stock_str = "Sold out"
+            btn_style = "danger"
+        elif is_api and in_stock >= 999:
+            stock_str = "In stock"
+            btn_style = "success"
+        else:
+            stock_str = f"{in_stock} left"
+            btn_style = "success"
+        label = f"{name_clean} · ${price:.2f} · {stock_str}"
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"prod_{p['id']}",
-                style="success",
+                style=btn_style,
                 icon_custom_emoji_id=icon_id
             )
         ])

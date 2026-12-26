@@ -40,6 +40,7 @@ from database import (
     upsert_qamify_provider,
     update_provider_balance,
     update_provider_sync_settings,
+    set_provider_auto_import_new,
     get_excluded_provider_products,
     clear_excluded_provider_products,
     sync_provider_catalog,
@@ -1529,19 +1530,25 @@ async def render_qamify_panel():
     pct = float(q.get("markup_percent") if q.get("markup_percent") is not None else 25.0)
     fix = float(q.get("markup_fixed") if q.get("markup_fixed") is not None else 0.0)
     last_sync = (q.get("last_sync_at") or "Never")[:19].replace("T", " ")
+    auto_add_on = int(q.get("auto_import_new") if q.get("auto_import_new") is not None else 1) == 1
 
     text = (
         "⚡ <b>Qamify Reseller 1-Click Sync</b>\n\n"
         f"🔌 <b>Status:</b> Connected ✅\n"
         f"🔑 <b>API Key:</b> <code>{masked}</code>\n"
-        f"💰 <b>Qamify Wallet:</b> <b>${bal:.2f} USD</b>\n"
+        f"💰 <b>Supplier Wallet:</b> <b>${bal:.2f} USD</b>\n"
         f"📈 <b>Profit Margin:</b> <code>+{pct:.0f}%</code>" + (f" + <code>${fix:.2f}</code>" if fix > 0 else "") + "\n"
-        f"🔄 <b>Live Auto-Sync:</b> Active (Every 2 mins ✅)\n"
+        f"🆕 <b>Auto-Add New Products:</b> {'ON ✅ (Auto-imports new products every min)' if auto_add_on else 'OFF ⏸️ (Paused — existing stock still syncs)'}\n"
+        f"🔄 <b>Live Auto-Sync:</b> Active (Every 60s ✅)\n"
         f"🕒 <b>Last Sync:</b> <code>{last_sync}</code>\n"
         f"🗑️ <b>Removed/Excluded Items:</b> <code>{ex_count}</code>\n\n"
         "<i>Note: Products deleted from Admin Bot or Web Panel will never be re-added during sync.</i>"
     )
     buttons = [
+        [InlineKeyboardButton(
+            text=f"🆕 Auto-Add New Products: {'ON ✅' if auto_add_on else 'OFF ❌'} (Tap to Toggle)",
+            callback_data="adm_qamify_toggle_auto_import"
+        )],
         [InlineKeyboardButton(text="⚡ 1-Click Import ALL Products", callback_data="adm_qamify_sync_all")],
         [InlineKeyboardButton(text="🔄 Sync Live Stock & Balance Now", callback_data="adm_qamify_sync_stock")],
         [
@@ -1823,6 +1830,19 @@ async def process_qamify_api_key(message: Message, state: FSMContext):
         reply_markup=kb,
         parse_mode=ParseMode.HTML
     )
+
+@admin_router.callback_query(F.data == "adm_qamify_toggle_auto_import")
+async def cb_qamify_toggle_auto_import(callback: CallbackQuery):
+    q = await get_qamify_provider()
+    if not q:
+        await callback.answer("Connect Reseller API first!", show_alert=True)
+        return
+    cur = int(q.get("auto_import_new") if q.get("auto_import_new") is not None else 1)
+    new_val = await set_provider_auto_import_new(q["id"], enabled=(cur == 0))
+    msg = "Auto-Add New Products turned ON ✅" if new_val == 1 else "Auto-Add New Products turned OFF ⏸️"
+    await callback.answer(msg, show_alert=True)
+    text, kb = await render_qamify_panel()
+    await callback.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 @admin_router.callback_query(F.data == "adm_qamify_sync_all")
 async def cb_qamify_sync_all(callback: CallbackQuery):

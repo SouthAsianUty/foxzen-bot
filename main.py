@@ -146,14 +146,24 @@ async def live_stock_sync_loop():
     await asyncio.sleep(15)
     while True:
         try:
-            # 1. Sync live stock & wallet balance for all active auto-sync providers
+            # 1. Sync live stock, wallet balance & auto-import new products (when Auto-Add is ON)
             results = await sync_all_active_providers_stock()
             for r in results:
                 if r.get("success"):
                     logger.info(
                         f"Live Stock Sync [{r.get('provider_name')}]: "
-                        f"updated={r.get('updated')}, oos={r.get('out_of_stock')}, balance={r.get('balance')}"
+                        f"imported={r.get('imported', 0)}, updated={r.get('updated')}, oos={r.get('out_of_stock')}, balance={r.get('balance')}"
                     )
+                    if int(r.get("imported") or 0) > 0:
+                        try:
+                            await notify_admin(
+                                f"🆕 <b>Auto-Added {r['imported']} New Product(s)!</b>\n\n"
+                                f"🔌 Supplier: <b>{r.get('provider_name')}</b>\n"
+                                f"🔄 Live Stock Updated: <code>{r.get('updated', 0)}</code>\n\n"
+                                f"<i>Auto-Add New Products is ON. You can turn it OFF anytime in Web Admin ➔ Providers or /qamify.</i>"
+                            )
+                        except Exception:
+                            pass
 
             # 2. Poll any pending/processing Qamify orders for deferred delivery
             pending_orders = await get_processing_api_orders()

@@ -927,28 +927,34 @@ async def handle_start(message: Message, state: FSMContext):
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 async def render_all_products_view(page: int = 0):
-    """Shows ONLY live in-stock products on 1 single page, grouped by brand like @Qamify_bot
-    (e.g. tapping ChatGPT or Claude API shows all its plans; single-plan products open directly).
+    """Shows ALL active catalog products on 1 single page, grouped by brand with animated brand logos
+    (in-stock items in green/blue, temporarily sold-out items in red, test products always excluded).
     """
-    products = await get_products(active_only=True, in_stock_only=True)
+    products = await get_products(active_only=True, in_stock_only=False)
+    products = [
+        p for p in products
+        if "api orders test" not in str(p.get("name") or "").lower()
+        and str(p.get("name") or "").strip().lower() not in ("api test", "test api order")
+    ]
     if not products:
         try:
             from database import sync_all_active_providers_stock
             await sync_all_active_providers_stock()
-            products = await get_products(active_only=True, in_stock_only=True)
+            products = await get_products(active_only=True, in_stock_only=False)
         except Exception as e:
             logger.warning(f"On-demand shop sync failed: {e}")
 
     if not products:
         return (
             "🛍️ <b>Foxzen Digital Shop</b>\n\n"
-            "⚠️ All products are currently out of stock. Live stock syncs automatically every minute — please check back shortly!",
+            "⚠️ Catalog is syncing right now — please check back in a moment!",
             back_to_home_keyboard()
         )
+    in_stock_cnt = sum(1 for p in products if int(p.get("in_stock", 0)) > 0)
     text = (
         "🛍️ <b>Foxzen Digital Shop</b>\n"
-        f"⚡ <b>{len(products)}</b> live products in stock · <i>Instant Auto-Delivery</i>\n\n"
-        "👇 <i>Tap any brand (e.g. ChatGPT, Claude) to see all its plans, or tap any product to buy instantly:</i>"
+        f"⚡ <b>{len(products)}</b> products (<b>{in_stock_cnt}</b> in stock) · <i>Instant Auto-Delivery</i>\n\n"
+        "👇 <i>Tap any brand to view all plans, or tap any product to buy instantly:</i>"
     )
     return text, grouped_shop_keyboard(products)
 
@@ -1382,7 +1388,7 @@ async def cb_category_filter(callback: CallbackQuery):
 @router.callback_query(F.data.startswith("brand_"))
 async def cb_brand_plans(callback: CallbackQuery):
     slug = callback.data.replace("brand_", "").strip()
-    products = await get_products(active_only=True, in_stock_only=True)
+    products = await get_products(active_only=True, in_stock_only=False)
     _, _, brand_map = group_products_by_brand(products)
     grp = brand_map.get(slug)
     if not grp or not grp.get("items"):
@@ -1404,20 +1410,17 @@ async def cb_product_detail(callback: CallbackQuery):
     if not p:
         await callback.answer("Product not found!", show_alert=True)
         return
-    if int(p.get("in_stock", 0)) <= 0:
-        await callback.answer("⚠️ This product just went out of stock!", show_alert=True)
-        text, kb = await render_all_products_view(page=0)
-        await send_or_edit_message(callback.message, text, reply_markup=kb)
-        return
     
-    # If this product belongs to a multi-plan brand, Back returns to that brand's plans list
+    # If this product belongs to a multi-plan brand (including VPNs), Back returns to that brand's plans list
     back_cb = "nav_products"
     slug, _ = detect_product_brand(p.get("name", ""))
-    if slug:
-        all_live = await get_products(active_only=True, in_stock_only=True)
-        _, _, bmap = group_products_by_brand(all_live)
-        if slug in bmap:
-            back_cb = f"brand_{slug}"
+    from bot.keyboards import VPN_SUB_SLUGS
+    group_slug = "vpn" if slug in VPN_SUB_SLUGS else slug
+    if group_slug:
+        all_prods = await get_products(active_only=True, in_stock_only=False)
+        _, _, bmap = group_products_by_brand(all_prods)
+        if group_slug in bmap:
+            back_cb = f"brand_{group_slug}"
     kb = product_detail_keyboard(p, back_callback=back_cb)
     banner = await resolve_product_banner(p)
     await send_product_rich_card(callback, p, banner, kb)

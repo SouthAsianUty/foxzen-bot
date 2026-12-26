@@ -152,6 +152,7 @@ async def init_db():
                 markup_percent REAL DEFAULT 25.0,
                 markup_fixed REAL DEFAULT 0.0,
                 auto_sync INTEGER DEFAULT 1,
+                auto_import_new INTEGER DEFAULT 1,
                 last_sync_at TEXT DEFAULT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
@@ -167,6 +168,8 @@ async def init_db():
             await db.execute("ALTER TABLE providers ADD COLUMN markup_fixed REAL DEFAULT 0.0")
         if "auto_sync" not in prv_cols:
             await db.execute("ALTER TABLE providers ADD COLUMN auto_sync INTEGER DEFAULT 1")
+        if "auto_import_new" not in prv_cols:
+            await db.execute("ALTER TABLE providers ADD COLUMN auto_import_new INTEGER DEFAULT 1")
         if "last_sync_at" not in prv_cols:
             await db.execute("ALTER TABLE providers ADD COLUMN last_sync_at TEXT DEFAULT NULL")
 
@@ -451,15 +454,33 @@ async def update_provider_balance(provider_id: int, balance: float):
         await db.execute("UPDATE providers SET balance = ?, updated_at = ? WHERE id = ?", (balance, datetime.now().isoformat(), provider_id))
         await db.commit()
 
-async def update_provider_sync_settings(provider_id: int, markup_percent: float = 25.0, markup_fixed: float = 0.0, auto_sync: int = 1):
+async def update_provider_sync_settings(provider_id: int, markup_percent: float = 25.0, markup_fixed: float = 0.0, auto_sync: int = 1, auto_import_new: int = None):
     async with get_db() as db:
-        await db.execute("""
-            UPDATE providers SET markup_percent = ?, markup_fixed = ?, auto_sync = ?, updated_at = ?
-            WHERE id = ?
-        """, (float(markup_percent), float(markup_fixed), int(auto_sync), datetime.now().isoformat(), provider_id))
+        if auto_import_new is not None:
+            await db.execute("""
+                UPDATE providers SET markup_percent = ?, markup_fixed = ?, auto_sync = ?, auto_import_new = ?, updated_at = ?
+                WHERE id = ?
+            """, (float(markup_percent), float(markup_fixed), int(auto_sync), int(auto_import_new), datetime.now().isoformat(), provider_id))
+        else:
+            await db.execute("""
+                UPDATE providers SET markup_percent = ?, markup_fixed = ?, auto_sync = ?, updated_at = ?
+                WHERE id = ?
+            """, (float(markup_percent), float(markup_fixed), int(auto_sync), datetime.now().isoformat(), provider_id))
         await db.commit()
     from cloud_backup import schedule_cloud_backup
     schedule_cloud_backup(reason="provider_sync_settings", urgent=True)
+
+async def set_provider_auto_import_new(provider_id: int, enabled: bool) -> int:
+    val = 1 if enabled else 0
+    async with get_db() as db:
+        await db.execute(
+            "UPDATE providers SET auto_import_new = ?, updated_at = ? WHERE id = ?",
+            (val, datetime.now().isoformat(), provider_id)
+        )
+        await db.commit()
+    from cloud_backup import schedule_cloud_backup
+    schedule_cloud_backup(reason="toggle_auto_import", urgent=True)
+    return val
 
 async def get_qamify_provider():
     """Returns the connected Qamify provider row if configured, else None."""
@@ -744,13 +765,16 @@ async def provider_needs_initial_import(provider_id: int) -> bool:
 
 async def sync_all_active_providers_stock():
     """Background worker helper: syncs live stock & balances for all active auto-sync providers.
-    Automatically performs initial bulk import if a connected provider has 0 products & 0 exclusions.
+    When provider.auto_import_new == 1 (ON), automatically imports any newly launched supplier products
+    (always skipping admin-deleted excluded items and dummy test products).
+    When provider.auto_import_new == 0 (OFF), only updates live stock/prices for existing products.
     """
     providers = await get_providers(active_only=True)
     results = []
     for prv in providers:
         if int(prv.get("auto_sync") if prv.get("auto_sync") is not None else 1) == 1:
-            needs_import = await provider_needs_initial_import(prv["id"])
+            auto_add_on = int(prv.get("auto_import_new") if prv.get("auto_import_new") is not None else 1) == 1
+            needs_import = auto_add_on or await provider_needs_initial_import(prv["id"])
             res = await sync_provider_catalog(prv["id"], import_new=needs_import)
             results.append(res)
     return results

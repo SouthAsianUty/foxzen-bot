@@ -11,7 +11,19 @@
             <h2 class="text-2xl font-bold tracking-tight text-white">Products & Catalog</h2>
             <p class="text-sm text-slate-400">Manage digital products, pricing in USDT, and category grouping.</p>
         </div>
-        <div class="flex items-center space-x-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+            {% if providers and providers|length > 0 %}
+            {% set primary_prv = providers[0] %}
+            {% set auto_add_on = (primary_prv.auto_import_new is none or primary_prv.auto_import_new == 1) %}
+            <form action="/providers/{{ primary_prv.id }}/toggle-auto-import" method="POST" class="inline">
+                <input type="hidden" name="redirect_to" value="/products">
+                <button type="submit" title="Turn ON to auto-add newly released supplier products, OFF to pause auto-adding"
+                    class="inline-flex items-center space-x-2 px-3.5 py-2 text-sm font-semibold rounded-xl border transition {% if auto_add_on %}bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/30{% else %}bg-slate-800 hover:bg-slate-700 text-slate-400 border-slate-700{% endif %}">
+                    <i class="fa-solid {% if auto_add_on %}fa-toggle-on text-emerald-400{% else %}fa-toggle-off text-slate-500{% endif %}"></i>
+                    <span>Auto-Add New: {% if auto_add_on %}ON{% else %}OFF{% endif %}</span>
+                </button>
+            </form>
+            {% endif %}
             <form action="/products/sync-live-stock" method="POST" class="inline">
                 <button type="submit" class="inline-flex items-center space-x-2 px-3.5 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 text-sm font-semibold rounded-xl border border-blue-500/30 transition">
                     <i class="fa-solid fa-rotate text-xs"></i>

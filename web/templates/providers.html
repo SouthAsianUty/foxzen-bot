@@ -61,10 +61,21 @@
                 </p>
             </div>
             {% if qamify_provider %}
-            <div class="text-right shrink-0 bg-slate-950/60 border border-emerald-500/20 rounded-xl px-4 py-2.5">
-                <div class="text-[11px] text-slate-400 uppercase font-semibold">Qamify Wallet</div>
-                <div class="text-lg font-black text-emerald-400">${{ "%.2f"|format(qamify_provider.balance or 0) }} USD</div>
-                <div class="text-[10px] text-slate-500">Margin: +{{ qamify_provider.markup_percent or 25 }}% {% if qamify_provider.markup_fixed %}+ ${{ qamify_provider.markup_fixed }}{% endif %}</div>
+            <div class="flex flex-wrap items-center gap-3 shrink-0">
+                <form action="/providers/{{ qamify_provider.id }}/toggle-auto-import" method="POST" class="inline">
+                    <input type="hidden" name="redirect_to" value="/providers">
+                    {% set auto_add_on = (qamify_provider.auto_import_new is none or qamify_provider.auto_import_new == 1) %}
+                    <button type="submit"
+                        class="px-4 py-2.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 {% if auto_add_on %}bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25{% else %}bg-slate-800 border-slate-700 text-slate-400 hover:bg-slate-700{% endif %}">
+                        <i class="fa-solid {% if auto_add_on %}fa-toggle-on text-emerald-400 text-base{% else %}fa-toggle-off text-slate-500 text-base{% endif %}"></i>
+                        <span>Auto-Add New: {% if auto_add_on %}ON{% else %}OFF{% endif %}</span>
+                    </button>
+                </form>
+                <div class="text-right bg-slate-950/60 border border-emerald-500/20 rounded-xl px-4 py-2.5">
+                    <div class="text-[11px] text-slate-400 uppercase font-semibold">Supplier Wallet</div>
+                    <div class="text-lg font-black text-emerald-400">${{ "%.2f"|format(qamify_provider.balance or 0) }} USD</div>
+                    <div class="text-[10px] text-slate-500">Margin: +{{ qamify_provider.markup_percent or 25 }}% {% if qamify_provider.markup_fixed %}+ ${{ qamify_provider.markup_fixed }}{% endif %}</div>
+                </div>
             </div>
             {% endif %}
         </div>
@@ -183,11 +194,22 @@
                             {% endif %}
                         </td>
                         <td class="py-4 px-4">
-                            {% if prv.is_active %}
-                            <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Active</span>
-                            {% else %}
-                            <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-400 border border-slate-700">Disabled</span>
-                            {% endif %}
+                            <div class="flex flex-col gap-1.5 items-start">
+                                {% if prv.is_active %}
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">Active</span>
+                                {% else %}
+                                <span class="px-2 py-0.5 text-xs font-semibold rounded-full bg-slate-800 text-slate-400 border border-slate-700">Disabled</span>
+                                {% endif %}
+                                {% set prv_auto_add = (prv.auto_import_new is none or prv.auto_import_new == 1) %}
+                                <form action="/providers/{{ prv.id }}/toggle-auto-import" method="POST" class="inline">
+                                    <input type="hidden" name="redirect_to" value="/providers">
+                                    <button type="submit" title="Toggle Auto-Add New Products ON/OFF"
+                                        class="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-bold rounded-full border transition {% if prv_auto_add %}bg-sky-500/10 text-sky-300 border-sky-500/30 hover:bg-sky-500/20{% else %}bg-slate-800 text-slate-400 border-slate-700 hover:bg-slate-700{% endif %}">
+                                        <i class="fa-solid {% if prv_auto_add %}fa-toggle-on text-emerald-400{% else %}fa-toggle-off text-slate-500{% endif %}"></i>
+                                        <span>Auto-Add: {% if prv_auto_add %}ON{% else %}OFF{% endif %}</span>
+                                    </button>
+                                </form>
+                            </div>
                         </td>
                         <td class="py-4 px-4 text-right">
                             <div class="flex flex-wrap items-center justify-end gap-2">

@@ -62,6 +62,7 @@ from database import (
     delete_provider,
     update_provider_balance,
     update_provider_sync_settings,
+    set_provider_auto_import_new,
     get_qamify_provider,
     upsert_qamify_provider,
     get_excluded_provider_products,
@@ -1290,6 +1291,27 @@ async def sync_all_provider_products_action(
 async def sync_stock_only_action(provider_id: int, admin: str = Depends(get_current_admin)):
     res = await sync_provider_catalog(provider_id, import_new=False)
     return JSONResponse(content=res)
+
+@web_app.post("/providers/{provider_id}/toggle-auto-import")
+async def toggle_provider_auto_import_action(
+    provider_id: int,
+    redirect_to: str = Form("/providers"),
+    admin: str = Depends(get_current_admin)
+):
+    from urllib.parse import quote_plus
+    prv = await get_provider(provider_id)
+    if not prv:
+        return RedirectResponse(url="/providers?error=Provider+not+found", status_code=status.HTTP_303_SEE_OTHER)
+    cur_val = int(prv.get("auto_import_new") if prv.get("auto_import_new") is not None else 1)
+    new_val = await set_provider_auto_import_new(provider_id, enabled=(cur_val == 0))
+    state_label = "ON (New supplier products will auto-add every minute!)" if new_val == 1 else "OFF (Only existing products will sync stock — no new products will auto-add)"
+    target = redirect_to if redirect_to in ("/providers", "/products") else "/providers"
+    prv_name = prv["name"]
+    alert_text = f"{prv_name}: Auto-Add New Products turned {state_label}"
+    return RedirectResponse(
+        url=f"{target}?alert={quote_plus(alert_text)}",
+        status_code=status.HTTP_303_SEE_OTHER
+    )
 
 @web_app.post("/providers/{provider_id}/restore-excluded")
 async def restore_excluded_products_action(provider_id: int, admin: str = Depends(get_current_admin)):
