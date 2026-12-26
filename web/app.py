@@ -72,6 +72,7 @@ from database import (
 )
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from binance import test_binance_api_credentials, verify_binance_pay_transaction
+from payment_processor import process_binance_order_payment
 from reseller_api import (
     test_provider_connection,
     check_provider_balance,
@@ -516,11 +517,13 @@ async def public_storefront_checkout_submit(
             "ticker_items": ctx["ticker_items"],
         })
 
-    if len(clean_tx) < 5:
-        return _render(error_msg="Please enter a valid Binance Pay Transaction ID.")
+    from binance import validate_tx_id_format
+    ok_fmt, fmt_err = validate_tx_id_format(clean_tx)
+    if not ok_fmt:
+        return _render(error_msg=fmt_err)
 
     if await is_txid_used(clean_tx):
-        return _render(error_msg="This Binance Transaction ID has already been used for another order.")
+        return _render(error_msg="⛔ This Binance Transaction ID has already been redeemed! Reusing a Transaction ID is strictly blocked.")
 
     logged_uid = ctx["current_user"]["telegram_id"] if ctx["current_user"] else 0
     buyer_tg_id = int(telegram_id.strip()) if telegram_id.strip().isdigit() else logged_uid
@@ -535,68 +538,139 @@ async def public_storefront_checkout_submit(
         amount=total_amount,
         quantity=safe_qty
     )
-    await submit_order_tx_id(order_id, clean_tx)
 
-    api_key = await get_setting("binance_api_key")
-    api_secret = await get_setting("binance_api_secret")
-    verification = None
-    if api_key and api_secret:
-        verification = await verify_binance_pay_transaction(
-            api_key=api_key,
-            api_secret=api_secret,
-            submitted_tx_id=clean_tx,
-            expected_amount=total_amount,
-            expected_currency="USDT"
-        )
+    res = await process_binance_order_payment(
+        order_id=order_id,
+        submitted_tx=clean_tx,
+        telegram_id=buyer_tg_id,
+        username=(ctx["current_user"].get("username") if ctx["current_user"] else None),
+        is_background=False,
+    )
+    outcome = res.get("outcome")
 
-    if verification and verification.get("verified") is True:
-        fulfil_res = await fulfill_order_and_get_stock(order_id)
-        if fulfil_res.get("success"):
-            creds = fulfil_res["delivered_data"]
-            await complete_order(order_id, delivered_data=creds)
-            if buyer_tg_id > 0:
-                import html as _html
-                from bot.keyboards import delivery_success_keyboard
-                instr_block = (
-                    f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(match['instructions'])}</blockquote>"
-                    if match["instructions"] else ""
-                )
-                try:
-                    await send_user_notification(
-                        buyer_tg_id,
-                        f"🎉 <b>Website Order Delivered!</b>\n\n"
-                        f"Order ID: <b>#{order_id}</b>\n"
-                        f"Product: <b>{_html.escape(prod_display)}</b>\n\n"
-                        f"🔑 <b>Your Login Details / Credentials:</b>\n"
-                        f"<code>{_html.escape(str(creds))}</code>{instr_block}",
-                        reply_markup=delivery_success_keyboard(order_id, credentials=creds, instructions=match["instructions"])
-                    )
-                except Exception:
-                    pass
+    if outcome == "ALREADY_USED":
+        await cancel_order(order_id, reason="Duplicate / already-used Binance TxID")
+        return _render(error_msg="⛔ This Binance Transaction ID has already been redeemed! Reusing a Transaction ID is strictly blocked.")
+
+    if outcome in ("INVALID_FORMAT", "REJECTED", "NOT_FOUND"):
+        await cancel_order(order_id, reason=f"Binance check failed ({res.get('reason') or outcome})")
+        return _render(error_msg=res.get("error") or "Invalid or unconfirmed Binance Transaction ID.")
+
+    if outcome == "UNDERPAID":
+        recv = float(res.get("received_amount") or 0.0)
+        short = float(res.get("shortfall") or max(0.0, total_amount - recv))
+        new_bal = res.get("new_wallet_balance")
+        canon_tx = res.get("canonical_tx_id") or clean_tx
+        if buyer_tg_id > 0:
             try:
-                await notify_admin(
-                    f"🌐⚡ <b>Website Order Auto-Delivered!</b>\n\n"
-                    f"📦 Order: <code>#{order_id}</code>\n"
-                    f"🛍️ Product: <b>{prod_display}</b>\n"
-                    f"💵 Paid: <b>${total_amount:.2f} USDT</b> (Binance Pay)\n"
-                    f"🧾 TxID: <code>{clean_tx}</code>"
+                await send_user_notification(
+                    buyer_tg_id,
+                    f"⚠️ <b>Website Order Underpaid — Credited to Wallet!</b>\n\n"
+                    f"Order: <b>#{order_id}</b> ({prod_display})\n"
+                    f"Required: <b>${total_amount:.2f} USDT</b> | Received: <b>${recv:.2f} USDT</b> (Short by <b>${short:.2f}</b>)\n\n"
+                    f"👛 Your received <b>+${recv:.2f} USDT</b> has been added to your Foxzen Wallet (New Balance: <b>${float(new_bal or recv):.2f} USDT</b>).\n"
+                    f"Top up ${short:.2f} more to buy with 1-click from Wallet!"
                 )
             except Exception:
                 pass
-            return _render(delivered={"order_id": order_id, "credentials": creds})
+        try:
+            await notify_admin(
+                f"🌐⚠️ <b>Website Underpayment Credited to Wallet</b>\n\n"
+                f"📦 Order: <code>#{order_id}</code> (NOT delivered)\n"
+                f"🛍️ Product: <b>{prod_display}</b>\n"
+                f"💵 Expected: <code>${total_amount:.2f}</code> | Received: <code>${recv:.2f}</code> (Short: <code>${short:.2f}</code>)\n"
+                f"👤 Telegram ID: <code>{buyer_tg_id or 'Web Guest'}</code>\n"
+                f"🧾 Locked TxID: <code>{canon_tx}</code>"
+            )
+        except Exception:
+            pass
+        wallet_note = (
+            f" Your received ${recv:.2f} USDT has been safely added to your Foxzen Wallet (Balance: ${float(new_bal or recv):.2f} USDT). Top up ${short:.2f} more and pay with Wallet!"
+            if buyer_tg_id > 0
+            else f" Contact {ctx['support_handle']} with Order #{order_id} & TxID {canon_tx} to claim your ${recv:.2f} USDT credit."
+        )
+        return _render(error_msg=f"⚠️ Payment Short! Required ${total_amount:.2f} USDT, received ${recv:.2f} USDT (short by ${short:.2f}).{wallet_note}")
 
+    if outcome == "DELIVERED":
+        creds = res["delivered_data"]
+        recv = float(res.get("received_amount") or total_amount)
+        extra = float(res.get("extra_amount") or 0.0)
+        new_bal = res.get("new_wallet_balance")
+        canon_tx = res.get("canonical_tx_id") or clean_tx
+        if buyer_tg_id > 0:
+            import html as _html
+            from bot.keyboards import delivery_success_keyboard
+            instr_block = (
+                f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(match['instructions'])}</blockquote>"
+                if match["instructions"] else ""
+            )
+            extra_tg_line = (
+                f"\n\n💎 <b>Overpayment Bonus:</b> Extra <b>+${extra:.2f} USDT</b> was automatically added to your Foxzen Wallet"
+                + (f" (Balance: <b>${float(new_bal):.2f} USDT</b>)!" if new_bal is not None else "!")
+                if extra > 0 else ""
+            )
+            try:
+                await send_user_notification(
+                    buyer_tg_id,
+                    f"🎉 <b>Website Order Delivered!</b>\n\n"
+                    f"Order ID: <b>#{order_id}</b>\n"
+                    f"Product: <b>{_html.escape(prod_display)}</b>\n\n"
+                    f"🔑 <b>Your Login Details / Credentials:</b>\n"
+                    f"<code>{_html.escape(str(creds))}</code>{instr_block}{extra_tg_line}",
+                    reply_markup=delivery_success_keyboard(order_id, credentials=creds, instructions=match["instructions"])
+                )
+            except Exception:
+                pass
+        try:
+            extra_adm = f"\n💎 Extra Credited to Wallet: <b>+${extra:.2f} USDT</b>" if extra > 0 else ""
+            await notify_admin(
+                f"🌐⚡ <b>Website Order Auto-Delivered!</b>\n\n"
+                f"📦 Order: <code>#{order_id}</code>\n"
+                f"🛍️ Product: <b>{prod_display}</b>\n"
+                f"💵 Paid: <b>${recv:.2f} USDT</b> (Expected ${total_amount:.2f}){extra_adm}\n"
+                f"🧾 Locked TxID: <code>{canon_tx}</code>"
+            )
+        except Exception:
+            pass
+        if ctx["current_user"] and buyer_tg_id == ctx["current_user"]["telegram_id"] and new_bal is not None:
+            ctx["current_user"]["balance"] = float(new_bal)
+        return _render(delivered={
+            "order_id": order_id,
+            "credentials": creds,
+            "extra_amount": extra,
+            "new_wallet_balance": new_bal,
+        })
+
+    if outcome == "PAID_DELIVERY_ISSUE":
+        try:
+            await notify_admin(
+                f"🚨🌐 <b>URGENT: Website Paid Order Delivery Issue #{order_id}!</b>\n"
+                f"Product: <b>{prod_display}</b>\n"
+                f"Reason: {res.get('error')}\n"
+                f"Locked TxID: <code>{res.get('canonical_tx_id') or clean_tx}</code>"
+            )
+        except Exception:
+            pass
+        return _render(pending_order={
+            "order_id": order_id,
+            "tx_id": clean_tx,
+            "note": "Payment verified! Our admin has been alerted to complete your delivery right away."
+        })
+
+    # Fallback: PENDING_API_ISSUE
     try:
         await notify_admin(
-            f"🌐🔔 <b>New Website Order Pending Verification!</b>\n\n"
+            f"🌐🔔 <b>Website Order Pending Auto-Verification ({res.get('reason') or 'API_ISSUE'})</b>\n\n"
             f"📦 Order: <code>#{order_id}</code>\n"
             f"🛍️ Product: <b>{prod_display}</b> (${total_amount:.2f} USDT)\n"
             f"🧾 Binance TxID: <code>{clean_tx}</code>\n"
             f"👤 Telegram ID: <code>{buyer_tg_id or 'Web Guest'}</code>\n"
-            f"👉 Review &amp; approve in Web Dashboard ➔ /orders"
+            f"⚙️ API Diagnostic: <i>{res.get('error') or 'API unavailable'}</i>\n"
+            f"👉 Auto-retries every 30s or approve in Web Dashboard ➔ /orders"
         )
     except Exception:
         pass
-    note = (verification or {}).get("error") or "Binance Pay records can take 1–3 minutes to confirm."
+    note = "Binance verification is queued — our system automatically re-checks every 30 seconds and delivers once confirmed."
     return _render(pending_order={"order_id": order_id, "tx_id": clean_tx, "note": note})
 
 @web_app.get("/api/store/products")
@@ -858,28 +932,18 @@ async def verify_binance_action(order_id: str, admin: str = Depends(get_current_
     if not order.get("binance_tx_id"):
         return RedirectResponse(url="/orders?error=Customer+has+not+submitted+a+Binance+TxID+yet", status_code=status.HTTP_303_SEE_OTHER)
 
-    api_key = await get_setting("binance_api_key")
-    api_secret = await get_setting("binance_api_secret")
-
-    if not api_key or not api_secret:
-        return RedirectResponse(url="/orders?error=Binance+API+credentials+not+configured+in+Settings", status_code=status.HTTP_303_SEE_OTHER)
-
-    result = await verify_binance_pay_transaction(
-        api_key=api_key,
-        api_secret=api_secret,
-        submitted_tx_id=order["binance_tx_id"],
-        expected_amount=order["amount"]
+    res = await process_binance_order_payment(
+        order_id=order_id,
+        submitted_tx=order["binance_tx_id"],
+        telegram_id=order.get("telegram_id"),
+        is_background=False,
+        retry_delay_seconds=0.0,
     )
+    outcome = res.get("outcome")
 
-    if result.get("verified") is True:
-        # Deliver item via Stock or Reseller API
-        fulfil_res = await fulfill_order_and_get_stock(order_id)
-        if not fulfil_res.get("success"):
-            err = fulfil_res.get("error", "Failed to retrieve stock/credentials")
-            return RedirectResponse(url=f"/orders?error=Verified+on+Binance+but+{err}", status_code=status.HTTP_303_SEE_OTHER)
-            
-        stock_item = fulfil_res["delivered_data"]
-        await complete_order(order_id, delivered_data=stock_item)
+    if outcome == "DELIVERED":
+        stock_item = res["delivered_data"]
+        extra = float(res.get("extra_amount") or 0.0)
         import html as _html
         from bot.keyboards import delivery_success_keyboard, clean_product_instructions
         prod_instr = clean_product_instructions(order.get("delivery_instructions"))
@@ -887,23 +951,45 @@ async def verify_binance_action(order_id: str, admin: str = Depends(get_current_
             f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>"
             if prod_instr else ""
         )
+        extra_block = (
+            f"\n\n💎 <b>Extra Payment Credited to Wallet:</b> +${extra:.2f} USDT"
+            if extra > 0 else ""
+        )
         delivery_text = (
             f"🎉 <b>Binance Payment Verified!</b>\n\n"
             f"Order ID: <b>#{order['order_id']}</b>\n"
             f"Product: <b>{_html.escape(str(order['product_name']))}</b>\n\n"
             f"🔑 <b>Your Login Details / Credentials:</b>\n"
             f"<code>{_html.escape(str(stock_item))}</code>"
-            f"{instr_block}"
+            f"{instr_block}{extra_block}"
         )
-        await send_user_notification(
-            order["telegram_id"],
-            delivery_text,
-            reply_markup=delivery_success_keyboard(order_id, credentials=stock_item, instructions=prod_instr)
+        if int(order.get("telegram_id") or 0) > 0:
+            await send_user_notification(
+                order["telegram_id"],
+                delivery_text,
+                reply_markup=delivery_success_keyboard(order_id, credentials=stock_item, instructions=prod_instr)
+            )
+        extra_q = f"+(extra+%2B%24{extra:.2f}+to+wallet)" if extra > 0 else ""
+        return RedirectResponse(url=f"/orders?alert=Verified+on+Binance!+Order+%23{order_id}+delivered{extra_q}", status_code=status.HTTP_303_SEE_OTHER)
+
+    if outcome == "UNDERPAID":
+        recv = float(res.get("received_amount") or 0.0)
+        short = float(res.get("shortfall") or 0.0)
+        if int(order.get("telegram_id") or 0) > 0:
+            await send_user_notification(
+                order["telegram_id"],
+                f"⚠️ <b>Payment Short for Order #{order_id}</b>\n\n"
+                f"Expected: <b>${float(order['amount']):.2f} USDT</b> | Received: <b>${recv:.2f} USDT</b> (Short by <b>${short:.2f}</b>)\n"
+                f"👛 Your received <b>+${recv:.2f} USDT</b> has been automatically credited to your Foxzen Wallet!"
+            )
+        return RedirectResponse(
+            url=f"/orders?alert=Underpaid+order+%23{order_id}+closed:+%24{recv:.2f}+credited+to+buyer+wallet+(short+%24{short:.2f})",
+            status_code=status.HTTP_303_SEE_OTHER
         )
-        return RedirectResponse(url=f"/orders?alert=Verified+on+Binance!+Order+%23{order_id}+delivered", status_code=status.HTTP_303_SEE_OTHER)
-    else:
-        err = result.get("error", "Transaction could not be verified on Binance.")
-        return RedirectResponse(url=f"/orders?error=Binance+API:+{err}", status_code=status.HTTP_303_SEE_OTHER)
+
+    import urllib.parse as _up
+    err = _up.quote_plus(str(res.get("error") or "Transaction could not be verified on Binance."))
+    return RedirectResponse(url=f"/orders?error=Binance+Check:+{err}", status_code=status.HTTP_303_SEE_OTHER)
 
 @web_app.get("/users", response_class=HTMLResponse)
 async def users_page(

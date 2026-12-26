@@ -26,6 +26,7 @@ logger = logging.getLogger("FoxzenBot")
 bot_task: asyncio.Task = None
 admin_bot_task: asyncio.Task = None
 stock_sync_task: asyncio.Task = None
+payment_verify_task: asyncio.Task = None
 
 async def start_bot_service():
     """Initializes and runs Telegram Bot polling in the background"""
@@ -225,6 +226,111 @@ async def live_stock_sync_loop():
 
         await asyncio.sleep(60)
 
+
+async def pending_payment_auto_verify_loop():
+    """
+    Background worker: every 30 seconds automatically checks any PENDING_VERIFICATION
+    orders against Binance Pay API and settles them (exact delivery, overpayment credit,
+    or underpayment credit to wallet) without manual admin intervention.
+    """
+    import html as _html
+    from database import get_pending_verification_orders
+    from payment_processor import process_binance_order_payment
+    from bot.bot_instance import send_user_notification, notify_admin
+    from bot.keyboards import delivery_success_keyboard, clean_product_instructions, wallet_deposit_keyboard
+
+    await asyncio.sleep(20)
+    while True:
+        try:
+            api_key = (await get_setting("binance_api_key") or "").strip()
+            api_secret = (await get_setting("binance_api_secret") or "").strip()
+            if api_key and api_secret:
+                pending_orders = await get_pending_verification_orders(max_age_minutes=180)
+                for ord_row in pending_orders:
+                    order_id = ord_row["order_id"]
+                    tx_id = (ord_row.get("binance_tx_id") or "").strip()
+                    if not tx_id:
+                        continue
+                    res = await process_binance_order_payment(
+                        order_id=order_id,
+                        submitted_tx=tx_id,
+                        telegram_id=ord_row.get("telegram_id"),
+                        username=ord_row.get("username"),
+                        is_background=True,
+                        retry_delay_seconds=0.0,
+                    )
+                    outcome = res.get("outcome")
+                    uid = int(ord_row.get("telegram_id") or 0)
+
+                    if outcome == "DELIVERED":
+                        creds = res["delivered_data"]
+                        extra = float(res.get("extra_amount") or 0.0)
+                        recv = float(res.get("received_amount") or ord_row["amount"])
+                        new_bal = res.get("new_wallet_balance")
+                        prod_instr = clean_product_instructions(ord_row.get("delivery_instructions"))
+                        instr_block = (
+                            f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(prod_instr)}</blockquote>"
+                            if prod_instr else ""
+                        )
+                        extra_block = (
+                            f"\n\n💎 <b>Extra Payment Added to Wallet:</b> +${extra:.2f} USDT"
+                            + (f" (New Balance: <b>${float(new_bal):.2f} USDT</b>)" if new_bal is not None else "")
+                            if extra > 0 else ""
+                        )
+                        if uid > 0:
+                            await send_user_notification(
+                                uid,
+                                f"🎉 <b>Payment Auto-Verified &amp; Order Delivered!</b>\n\n"
+                                f"Order ID: <b>#{order_id}</b>\n"
+                                f"Product: <b>{_html.escape(str(ord_row['product_name']))}</b>\n\n"
+                                f"🔑 <b>Your Login Details / Credentials:</b>\n"
+                                f"<code>{_html.escape(str(creds))}</code>"
+                                f"{instr_block}{extra_block}",
+                                reply_markup=delivery_success_keyboard(order_id, credentials=creds, instructions=prod_instr),
+                            )
+                        await notify_admin(
+                            f"✅⚡ <b>Pending Order Auto-Verified &amp; Delivered!</b>\n\n"
+                            f"📦 Order: <b>#{order_id}</b>\n"
+                            f"🛍️ Product: {_html.escape(str(ord_row['product_name']))}\n"
+                            f"💵 Received: <b>${recv:.2f} USDT</b>"
+                            + (f" (+${extra:.2f} extra to wallet)" if extra > 0 else "")
+                            + f"\n🧾 Locked TxID: <code>{_html.escape(str(res.get('canonical_tx_id') or tx_id))}</code>"
+                        )
+                    elif outcome == "UNDERPAID":
+                        recv = float(res.get("received_amount") or 0.0)
+                        exp = float(res.get("expected_amount") or ord_row["amount"])
+                        short = float(res.get("shortfall") or max(0.0, exp - recv))
+                        new_bal = float(res.get("new_wallet_balance") or recv)
+                        pay_id = await get_setting("binance_pay_id", "717053382")
+                        if uid > 0:
+                            await send_user_notification(
+                                uid,
+                                f"⚠️ <b>Payment Short — Order #{order_id} Not Delivered</b>\n\n"
+                                f"Required: <b>${exp:.2f} USDT</b> | Received: <b>${recv:.2f} USDT</b> (Short by <b>${short:.2f}</b>)\n\n"
+                                f"👛 Your received <b>+${recv:.2f} USDT</b> has been safely added to your Foxzen Wallet (Balance: <b>${new_bal:.2f} USDT</b>).\n"
+                                f"Top up ${short:.2f} more and purchase with 1-click from Wallet!",
+                                reply_markup=wallet_deposit_keyboard(pay_id),
+                            )
+                        await notify_admin(
+                            f"⚠️💰 <b>Pending Order Settled as Underpaid</b>\n\n"
+                            f"📦 Order: <b>#{order_id}</b> (NOT delivered)\n"
+                            f"💵 Expected: <code>${exp:.2f}</code> | Received: <code>${recv:.2f}</code>\n"
+                            f"👛 Credited <b>+${recv:.2f} USDT</b> to buyer wallet."
+                        )
+                    elif outcome == "PAID_DELIVERY_ISSUE":
+                        await notify_admin(
+                            f"🚨 <b>URGENT: Auto-Verified Order #{order_id} Delivery Issue!</b>\n"
+                            f"Reason: {_html.escape(str(res.get('error')))}\n"
+                            f"Payment locked on Binance. Please deliver via Dashboard!"
+                        )
+        except asyncio.CancelledError:
+            logger.info("Pending payment auto-verify worker stopped.")
+            break
+        except Exception as e:
+            logger.error(f"Pending payment auto-verify loop error: {e}")
+
+        await asyncio.sleep(30)
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # 1. Auto-restore from Cloud Vault FIRST if this is a fresh wiped container (never overwrites existing local data!)
@@ -267,19 +373,20 @@ async def lifespan(app: FastAPI):
     # Ensure Cloud Vault has an initial snapshot if local DB has data
     schedule_cloud_backup(reason="startup_check", urgent=True)
     
-    # Start store bot, admin bot, and live stock sync loop
+    # Start store bot, admin bot, live stock sync loop, and pending payment auto-verify worker
     await start_bot_service()
     await start_admin_bot_service()
-    global stock_sync_task
+    global stock_sync_task, payment_verify_task
     stock_sync_task = asyncio.create_task(live_stock_sync_loop())
-    logger.info("Background Live Stock Sync worker started (every 60s).")
+    payment_verify_task = asyncio.create_task(pending_payment_auto_verify_loop())
+    logger.info("Background Live Stock Sync (60s) & Binance Auto-Verify (30s) workers started.")
     
     yield
     
     # Shutdown
     logger.info("Shutting down...")
     global bot_task, admin_bot_task
-    for task in [bot_task, admin_bot_task, stock_sync_task]:
+    for task in [bot_task, admin_bot_task, stock_sync_task, payment_verify_task]:
         if task and not task.done():
             task.cancel()
             try:

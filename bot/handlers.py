@@ -36,6 +36,10 @@ from database import (
     get_setting
 )
 from binance import verify_binance_pay_transaction
+from payment_processor import (
+    process_binance_order_payment,
+    process_binance_wallet_deposit,
+)
 from bot.keyboards import (
     main_reply_keyboard,
     main_inline_menu,
@@ -76,6 +80,7 @@ router = Router()
 
 class OrderState(StatesGroup):
     waiting_for_txid = State()
+    waiting_for_deposit_txid = State()
     waiting_for_quantity = State()
 
 BOT_USERNAME = "foxzen_bot"
@@ -1139,16 +1144,87 @@ async def cb_wallet(callback: CallbackQuery):
 async def cb_wallet_deposit(callback: CallbackQuery):
     pay_id = await get_setting("binance_pay_id", "717053382")
     text = (
-        "💳 <b>Deposit Funds via Binance Pay</b>\n\n"
-        "1. Choose <b>Binance Pay</b>, not an on-chain withdrawal.\n"
+        "💳 <b>Deposit Funds via Binance Pay (Instant Auto-Credit)</b>\n\n"
+        "1. Open Binance ➔ <b>Binance Pay</b> (send USDT).\n"
         "2. Send any USDT amount to our Binance Pay ID / UID:\n"
         f"   👉 <code>{pay_id}</code> (Name: <b>User-c034c</b>)\n"
-        "3. Copy the full Pay Transaction / Order ID from your receipt.\n"
-        "4. Paste your TxID in this chat or send to 🎧 Support to credit balance!\n\n"
-        "👇 <i>Tap the button below to copy Binance ID in 1-tap:</i>"
+        "3. Copy the full <b>Binance Pay Order ID / Transaction ID</b> from your receipt.\n"
+        "4. Tap <b>✅ Submit Deposit TxID</b> below — your exact USDT amount is verified &amp; credited to your Foxzen Wallet automatically!\n\n"
+        "👇 <i>Tap the button below to copy Binance ID or submit your TxID:</i>"
     )
     await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
     await callback.answer()
+
+
+@router.callback_query(F.data == "submit_deposit_tx")
+async def cb_submit_deposit_tx(callback: CallbackQuery, state: FSMContext):
+    pay_id = await get_setting("binance_pay_id", "717053382")
+    await state.set_state(OrderState.waiting_for_deposit_txid)
+    text = (
+        "💳 <b>Submit Binance Pay Deposit TxID</b>\n\n"
+        f"Binance Pay ID: <code>{pay_id}</code>\n\n"
+        "Please send your <b>Binance Pay Order ID / Transaction ID</b> below to verify &amp; credit your Foxzen Wallet automatically:\n\n"
+        "<i>Send /cancel to cancel.</i>"
+    )
+    await send_or_edit_message(callback.message, text)
+    await callback.answer()
+
+
+@router.message(OrderState.waiting_for_deposit_txid)
+async def handle_deposit_txid_input(message: Message, state: FSMContext):
+    if not message.text or message.text.startswith("/"):
+        await state.clear()
+        return
+
+    submitted_tx = message.text.strip()
+    await state.clear()
+
+    status_msg = await message.answer("⏳ <i>Verifying your Binance Pay deposit... Please wait a moment.</i>")
+    res = await process_binance_wallet_deposit(
+        telegram_id=message.from_user.id,
+        submitted_tx=submitted_tx,
+        username=message.from_user.username,
+    )
+    outcome = res.get("outcome")
+
+    if outcome == "DEPOSITED":
+        recv = float(res.get("received_amount") or 0.0)
+        new_bal = float(res.get("new_wallet_balance") or recv)
+        canon_tx = res.get("canonical_tx_id") or submitted_tx
+        await status_msg.edit_text(
+            f"✅ <b>Wallet Deposit Confirmed!</b>\n\n"
+            f"💵 Credited: <b>+${recv:.2f} USDT</b>\n"
+            f"👛 New Wallet Balance: <b>${new_bal:.2f} USDT</b>\n"
+            f"🧾 TxID: <code>{html.escape(str(canon_tx))}</code>\n\n"
+            f"<i>Your balance is ready — tap Shop below to buy with 1-click!</i>",
+            reply_markup=wallet_keyboard(),
+        )
+        await notify_admin(
+            f"💰⚡ <b>Auto-Verified Wallet Deposit!</b>\n\n"
+            f"👤 User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
+            f"💵 Deposited: <b>+${recv:.2f} USDT</b>\n"
+            f"👛 New Balance: <code>${new_bal:.2f} USDT</code>\n"
+            f"🧾 TxID: <code>{html.escape(str(canon_tx))}</code>"
+        )
+        return
+
+    if outcome == "ALREADY_USED":
+        await status_msg.edit_text(
+            f"⛔ <b>Transaction ID Already Used!</b>\n\n"
+            f"TxID <code>{html.escape(submitted_tx)}</code> has already been redeemed.\n"
+            f"Reusing a Transaction ID is strictly blocked for security.",
+            reply_markup=wallet_keyboard(),
+        )
+        return
+
+    pay_id = await get_setting("binance_pay_id", "717053382")
+    err_text = html.escape(str(res.get("error") or "Could not verify this Transaction ID."))
+    await status_msg.edit_text(
+        f"❌ <b>Deposit Verification Failed</b>\n\n"
+        f"{err_text}\n\n"
+        f"<i>Tap below to submit the correct TxID once your transfer confirms on Binance:</i>",
+        reply_markup=wallet_deposit_keyboard(pay_id),
+    )
 
 @router.message(Command("freebies"))
 @router.message(F.text == "🎁 Freebies")
@@ -2001,99 +2077,153 @@ async def handle_txid_input(message: Message, state: FSMContext):
             return  # Not an active order payment, ignore quietly
 
     submitted_tx = message.text.strip()
-    if len(submitted_tx) < 4:
-        await message.answer("⚠️ Invalid Transaction ID. Please make sure you copied the full Binance Order ID.")
+    status_msg = await message.answer("⏳ <i>Verifying payment securely with Binance Pay API... Please wait a moment.</i>")
+
+    res = await process_binance_order_payment(
+        order_id=order_id,
+        submitted_tx=submitted_tx,
+        telegram_id=message.from_user.id,
+        username=message.from_user.username,
+        is_background=False,
+    )
+    outcome = res.get("outcome")
+    order = res.get("order") or await get_order(order_id)
+    pay_id = await get_setting("binance_pay_id", "717053382")
+
+    if outcome == "ALREADY_COMPLETED":
+        await status_msg.edit_text("✅ This order has already been completed! Check <b>📦 My Orders</b>.")
         return
 
-    already_used = await is_txid_used(submitted_tx, current_order_id=order_id)
-    if already_used:
-        await message.answer(
-            f"❌ <b>Transaction ID already redeemed!</b>\n\n"
-            f"TxID <code>{submitted_tx}</code> has already been used for a previous order. "
-            f"Double spending is not allowed. If you think this is an error, please contact support.",
-            reply_markup=main_reply_keyboard()
+    if outcome == "ALREADY_SETTLED_UNDERPAID":
+        await status_msg.edit_text(
+            "ℹ️ This order was already closed due to underpayment and your received payment was added to your Foxzen Wallet. "
+            "Please create a new order and pay via Wallet!",
+            reply_markup=wallet_keyboard(),
         )
         return
 
-    await submit_order_tx_id(order_id, submitted_tx)
-    order = await get_order(order_id)
-
-    status_msg = await message.answer("⏳ <i>Verifying payment with Binance API... Please wait a moment.</i>")
-
-    api_key = await get_setting("binance_api_key")
-    api_secret = await get_setting("binance_api_secret")
-
-    verification_result = None
-    if api_key and api_secret:
-        verification_result = await verify_binance_pay_transaction(
-            api_key=api_key,
-            api_secret=api_secret,
-            submitted_tx_id=submitted_tx,
-            expected_amount=order["amount"],
-            expected_currency="USDT"
+    if outcome == "ALREADY_USED":
+        await status_msg.edit_text(
+            f"⛔ <b>Transaction ID Already Redeemed!</b>\n\n"
+            f"TxID <code>{html.escape(submitted_tx)}</code> has already been used.\n"
+            f"Reusing a Transaction ID is strictly blocked for security. If you believe this is an error, contact support.",
+            reply_markup=single_order_view_keyboard(order_id, "PENDING_PAYMENT", pay_id),
         )
-    else:
-        logger.warning("Binance payment auto-verification skipped: binance_api_secret is not configured.")
+        return
 
-    if verification_result and verification_result.get("verified") is True:
-        fulfil_res = await fulfill_order_and_get_stock(order_id)
-        if fulfil_res.get("success"):
-            delivered_data = fulfil_res["delivered_data"]
-            await complete_order(order_id, delivered_data=delivered_data)
-            await status_msg.delete()
-            await deliver_order_to_user(message, order, delivered_data, message.bot)
-            
-            provider_tag = f" (via Provider: {fulfil_res.get('provider_name')})" if fulfil_res.get("is_api") else ""
-            await notify_admin(
-                f"✅ <b>Automated Order Completed!</b>{provider_tag}\n\n"
-                f"Order: #{order_id}\n"
-                f"User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
-                f"Product: {order['product_name']}\n"
-                f"Amount: ${order['amount']} USDT\n"
-                f"TxID: <code>{submitted_tx}</code>"
-            )
-            return
-        else:
-            err_msg = fulfil_res.get("error", "Stock unavailable")
-            await status_msg.edit_text(
-                f"⚠️ Payment verified! Preparing your credentials... "
-                f"Our admin has been notified and will verify dispatch immediately."
-            )
-            await notify_admin(
-                f"🚨 <b>URGENT: Delivery Issue for Paid Order #{order_id}!</b>\n"
-                f"User: @{message.from_user.username} (ID: {message.from_user.id})\n"
-                f"Product: {order['product_name']}\n"
-                f"Reason: {err_msg}\n"
-                f"Payment verified: ${order['amount']} USDT. Please check supplier/stock & deliver via Dashboard!"
-            )
-            return
+    if outcome in ("INVALID_FORMAT", "REJECTED", "NOT_FOUND"):
+        err_msg = html.escape(str(res.get("error") or "Invalid or unconfirmed Transaction ID."))
+        await status_msg.edit_text(
+            f"❌ <b>Payment Not Verified</b>\n\n"
+            f"Order: <b>#{order_id}</b>\n"
+            f"TxID: <code>{html.escape(submitted_tx)}</code>\n\n"
+            f"⚠️ {err_msg}\n\n"
+            f"<i>Please check your Binance Pay Order ID and tap <b>Submit TxID</b> again once confirmed.</i>",
+            reply_markup=order_actions_keyboard(order_id, pay_id),
+        )
+        return
 
-    reason_str = ""
-    if verification_result and verification_result.get("error"):
-        reason_str = f"API Check Note: <i>{verification_result['error']}</i>\n"
-    elif not api_secret:
-        reason_str = "API Check Note: <i>Binance API Secret is not set in settings.</i>\n"
+    if outcome == "UNDERPAID":
+        recv = float(res.get("received_amount") or 0.0)
+        exp = float(res.get("expected_amount") or (order["amount"] if order else 0.0))
+        short = float(res.get("shortfall") or max(0.0, exp - recv))
+        new_bal = float(res.get("new_wallet_balance") or recv)
+        canon_tx = res.get("canonical_tx_id") or submitted_tx
 
+        await status_msg.edit_text(
+            f"⚠️ <b>Payment Short — Order Not Delivered!</b>\n\n"
+            f"Order: <b>#{order_id}</b> ({html.escape(str(order['product_name']))})\n"
+            f"Required Amount: <b>${exp:.2f} USDT</b>\n"
+            f"Received Amount: <b>${recv:.2f} USDT</b>\n"
+            f"Short By: <b>${short:.2f} USDT</b>\n\n"
+            f"👛 <b>Good news:</b> Your received <b>+${recv:.2f} USDT</b> has been safely added to your <b>Foxzen Wallet</b>!\n"
+            f"💰 Current Wallet Balance: <b>${new_bal:.2f} USDT</b>\n\n"
+            f"👉 <i>Deposit the remaining <b>${short:.2f} USDT</b> into your Wallet, then buy this product with 1-click from Wallet!</i>",
+            reply_markup=wallet_deposit_keyboard(pay_id),
+        )
+        await notify_admin(
+            f"⚠️💰 <b>Underpayment Credited to Wallet</b>\n\n"
+            f"📦 Order: <b>#{order_id}</b> (NOT delivered)\n"
+            f"👤 User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
+            f"🛍️ Product: {html.escape(str(order['product_name']))}\n"
+            f"💵 Expected: <code>${exp:.2f}</code> | Received: <code>${recv:.2f}</code> (Short: <code>${short:.2f}</code>)\n"
+            f"👛 Auto-Credited: <b>+${recv:.2f} USDT</b> (New Wallet: <code>${new_bal:.2f}</code>)\n"
+            f"🧾 Locked TxID: <code>{html.escape(str(canon_tx))}</code>"
+        )
+        return
+
+    if outcome == "DELIVERED":
+        delivered_data = res["delivered_data"]
+        recv = float(res.get("received_amount") or order["amount"])
+        extra = float(res.get("extra_amount") or 0.0)
+        new_bal = res.get("new_wallet_balance")
+        canon_tx = res.get("canonical_tx_id") or submitted_tx
+
+        await status_msg.delete()
+        await deliver_order_to_user(message, order, delivered_data, message.bot)
+
+        if extra > 0:
+            bal_line = f"\n💰 Updated Wallet Balance: <b>${float(new_bal):.2f} USDT</b>" if new_bal is not None else ""
+            await message.answer(
+                f"💎 <b>Extra Payment Added to Your Wallet!</b>\n\n"
+                f"Order Price: <b>${float(order['amount']):.2f} USDT</b>\n"
+                f"Amount Received: <b>${recv:.2f} USDT</b>\n"
+                f"👛 Extra Credited to Wallet: <b>+${extra:.2f} USDT</b>{bal_line}",
+                reply_markup=wallet_keyboard(),
+            )
+
+        provider_tag = f" (via Provider: {res.get('provider_name')})" if res.get("is_api") else ""
+        extra_admin_note = f"\n💎 Overpayment Credited to Wallet: <b>+${extra:.2f} USDT</b>" if extra > 0 else ""
+        await notify_admin(
+            f"✅ <b>Automated Order Completed!</b>{provider_tag}\n\n"
+            f"Order: #{order_id}\n"
+            f"User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
+            f"Product: {html.escape(str(order['product_name']))}\n"
+            f"Order Amount: ${float(order['amount']):.2f} USDT | Received: ${recv:.2f} USDT{extra_admin_note}\n"
+            f"Locked TxID: <code>{html.escape(str(canon_tx))}</code>"
+        )
+        return
+
+    if outcome == "PAID_DELIVERY_ISSUE":
+        err_msg = res.get("error", "Stock unavailable")
+        recv = float(res.get("received_amount") or order["amount"])
+        extra = float(res.get("extra_amount") or 0.0)
+        extra_line = f"\n💎 Extra <b>+${extra:.2f} USDT</b> has already been added to your Wallet." if extra > 0 else ""
+        await status_msg.edit_text(
+            f"⚠️ <b>Payment Verified (${recv:.2f} USDT)!</b>{extra_line}\n\n"
+            f"Preparing your credentials... Our admin has been notified and will dispatch your order shortly."
+        )
+        await notify_admin(
+            f"🚨 <b>URGENT: Delivery Issue for Paid Order #{order_id}!</b>\n"
+            f"User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
+            f"Product: {html.escape(str(order['product_name']))}\n"
+            f"Reason: {html.escape(str(err_msg))}\n"
+            f"Payment verified & locked: ${recv:.2f} USDT. Please deliver via Dashboard!"
+        )
+        return
+
+    # Fallback: PENDING_API_ISSUE (Binance API unconfigured, geo-blocked, or temporarily unreachable)
+    reason_code = res.get("reason") or "API_ISSUE"
+    reason_err = html.escape(str(res.get("error") or "Binance API temporarily unavailable."))
     msg_text = (
         f"✅ <b>Payment Details Submitted!</b>\n\n"
         f"Order ID: <b>#{order_id}</b>\n"
-        f"Binance TxID: <code>{submitted_tx}</code>\n"
-        f"Amount: <b>${order['amount']} USDT</b>\n\n"
-        f"⏳ <b>Status: Pending Verification</b>\n"
-        f"Your payment has been logged. Automated Binance Pay records can take 1-3 minutes to update. "
-        f"Our admin will also review and dispatch your credentials as soon as verified!\n\n"
+        f"Binance TxID: <code>{html.escape(submitted_tx)}</code>\n"
+        f"Amount: <b>${float(order['amount']):.2f} USDT</b>\n\n"
+        f"⏳ <b>Status: Pending Auto-Verification</b>\n"
+        f"Your payment has been logged and our system will automatically re-verify &amp; deliver as soon as Binance confirms.\n\n"
         f"Check <b>📦 My Orders</b> anytime to track status."
     )
-    await status_msg.edit_text(msg_text, reply_markup=single_order_view_keyboard(order_id, "PENDING_VERIFICATION"))
+    await status_msg.edit_text(msg_text, reply_markup=single_order_view_keyboard(order_id, "PENDING_VERIFICATION", pay_id))
 
     await notify_admin(
-        f"🔔 <b>New Payment Verification Pending!</b>\n\n"
+        f"🔔 <b>Payment Pending Auto-Verification ({reason_code})</b>\n\n"
         f"Order: <b>#{order_id}</b>\n"
         f"User: @{message.from_user.username or 'N/A'} (ID: <code>{message.from_user.id}</code>)\n"
-        f"Product: <b>{order['product_name']}</b> (${order['amount']} USDT)\n"
-        f"TxID: <code>{submitted_tx}</code>\n"
-        f"{reason_str}\n"
-        f"👉 Open @foxzenadmin_bot or Web Dashboard to inspect & approve."
+        f"Product: <b>{html.escape(str(order['product_name']))}</b> (${float(order['amount']):.2f} USDT)\n"
+        f"TxID: <code>{html.escape(submitted_tx)}</code>\n"
+        f"API Diagnostic: <i>{reason_err}</i>\n\n"
+        f"👉 System auto-retries every 30s, or review in Web Dashboard ➔ /orders."
     )
 
 # --- My Orders View ---

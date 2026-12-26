@@ -25,6 +25,13 @@
             </div>
         </div>
 
+        {% if delivered.extra_amount and delivered.extra_amount > 0 %}
+        <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs sm:text-sm font-semibold flex items-center gap-2.5">
+            <i class="fa-solid fa-wallet text-emerald-600"></i>
+            <span>Extra overpayment of <strong class="mono">+${{ "%.2f"|format(delivered.extra_amount) }} USDT</strong> has been automatically credited to your Foxzen Wallet{% if delivered.new_wallet_balance is not none %} (New Balance: <strong class="mono">${{ "%.2f"|format(delivered.new_wallet_balance) }} USDT</strong>){% endif %}!</span>
+        </div>
+        {% endif %}
+
         <div class="space-y-2">
             <div class="flex items-center justify-between gap-2">
                 <label class="text-xs font-bold uppercase tracking-wider text-slate-500">🔑 Your Login Details / Credentials</label>

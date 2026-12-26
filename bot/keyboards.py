@@ -934,12 +934,19 @@ def delivery_success_keyboard(order_id: str, credentials: str = None, instructio
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def wallet_deposit_keyboard(pay_id: str = "717053382"):
-    """Keyboard for wallet deposit screen with Copy Binance ID button"""
+    """Keyboard for wallet deposit screen with Copy Binance ID + Instant TxID Auto-Credit"""
     buttons = [
         [
             InlineKeyboardButton(
                 text="📋 Copy Binance ID",
                 copy_text=CopyTextButton(text=str(pay_id))
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text="✅ Submit Deposit TxID (Instant Credit)",
+                callback_data="submit_deposit_tx",
+                style="success"
             )
         ],
         [

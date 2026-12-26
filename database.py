@@ -218,8 +218,50 @@ async def init_db():
                 created_at INTEGER NOT NULL
             );
         """)
+
+        # Bank-Grade Anti-Replay Ledger for ALL verified Binance transactions
+        # Locks canonical transactionId, binance orderId, and submitted TxID atomically via PRIMARY KEY
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS used_binance_transactions (
+                tx_key TEXT PRIMARY KEY,
+                canonical_tx_id TEXT NOT NULL,
+                binance_order_id TEXT DEFAULT '',
+                submitted_tx TEXT DEFAULT '',
+                telegram_id INTEGER DEFAULT 0,
+                order_id TEXT DEFAULT '',
+                purpose TEXT DEFAULT 'ORDER',
+                received_amount REAL DEFAULT 0.0,
+                expected_amount REAL DEFAULT 0.0,
+                wallet_credited REAL DEFAULT 0.0,
+                outcome TEXT DEFAULT 'COMPLETED',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+        """)
         
         await db.commit()
+
+        # Backfill any previously completed Binance orders into the anti-replay ledger
+        try:
+            cur_used = await db.execute("""
+                SELECT order_id, telegram_id, binance_tx_id, amount
+                FROM orders
+                WHERE status IN ('COMPLETED', 'PROCESSING', 'UNDERPAID_CREDITED', 'PAID_PENDING_DELIVERY')
+                  AND binance_tx_id IS NOT NULL
+                  AND TRIM(binance_tx_id) != ''
+                  AND UPPER(TRIM(binance_tx_id)) NOT IN ('WALLET', 'WALLET_BALANCE')
+            """)
+            for row in await cur_used.fetchall():
+                raw_tx = str(row[2] or "").strip()
+                tx_key = raw_tx.lower()
+                if tx_key:
+                    await db.execute("""
+                        INSERT OR IGNORE INTO used_binance_transactions
+                            (tx_key, canonical_tx_id, binance_order_id, submitted_tx, telegram_id, order_id, purpose, received_amount, expected_amount, wallet_credited, outcome)
+                        VALUES (?, ?, '', ?, ?, ?, 'ORDER', ?, ?, 0.0, 'LEGACY_COMPLETED')
+                    """, (tx_key, raw_tx, raw_tx, int(row[1] or 0), str(row[0] or ""), float(row[3] or 0.0), float(row[3] or 0.0)))
+            await db.commit()
+        except Exception:
+            pass
 
         # Insert initial settings if missing
         default_settings = {
@@ -1165,17 +1207,231 @@ async def submit_order_tx_id(order_id: str, binance_tx_id: str):
         """, (binance_tx_id.strip(), now, order_id))
         await db.commit()
 
-async def is_txid_used(tx_id: str, current_order_id: str = None) -> bool:
-    """Checks if a Binance TxID is already used in a completed order"""
+async def is_txid_used(tx_id: str, current_order_id: str = None, extra_keys: list = None) -> bool:
+    """
+    Strictly checks whether a Binance TxID (or any of its canonical aliases like orderId)
+    has EVER been redeemed in used_binance_transactions OR in any settled order.
+    """
+    keys = []
+    for raw in [tx_id] + list(extra_keys or []):
+        nk = (str(raw or "")).strip().lower()
+        if nk and nk not in ("wallet", "wallet_balance") and nk not in keys:
+            keys.append(nk)
+    if not keys:
+        return False
+
     async with get_db() as db:
-        query = "SELECT COUNT(*) FROM orders WHERE binance_tx_id = ? AND status = 'COMPLETED'"
-        params = [tx_id.strip()]
+        placeholders = ",".join("?" for _ in keys)
+        cur = await db.execute(
+            f"SELECT COUNT(*) FROM used_binance_transactions WHERE tx_key IN ({placeholders})",
+            keys,
+        )
+        if (await cur.fetchone())[0] > 0:
+            return True
+
+        query = (
+            f"SELECT COUNT(*) FROM orders "
+            f"WHERE LOWER(TRIM(COALESCE(binance_tx_id, ''))) IN ({placeholders}) "
+            f"AND status IN ('COMPLETED', 'PROCESSING', 'UNDERPAID_CREDITED', 'PAID_PENDING_DELIVERY')"
+        )
+        params = list(keys)
         if current_order_id:
             query += " AND order_id != ?"
             params.append(current_order_id)
         cursor = await db.execute(query, params)
-        count = (await cursor.fetchone())[0]
-        return count > 0
+        return (await cursor.fetchone())[0] > 0
+
+
+async def claim_binance_transaction(
+    tx_keys: list,
+    canonical_tx_id: str,
+    binance_order_id: str = "",
+    submitted_tx: str = "",
+    telegram_id: int = 0,
+    order_id: str = "",
+    purpose: str = "ORDER",
+    received_amount: float = 0.0,
+    expected_amount: float = 0.0,
+    wallet_credit_amount: float = 0.0,
+    outcome: str = "COMPLETED",
+    order_new_status: str = None,
+    order_admin_notes: str = None,
+    order_binance_tx_id: str = None,
+) -> dict:
+    """
+    Atomically claims ALL canonical identifiers of a verified Binance transaction using
+    BEGIN IMMEDIATE + PRIMARY KEY enforcement.
+
+    Guarantees:
+    - 100% immune to double-spending and concurrent race conditions.
+    - Blocks alias replay (submitting orderId after transactionId or vice-versa).
+    - Optionally credits Foxzen Wallet and updates order status in the EXACT SAME transaction!
+    """
+    clean_keys = []
+    for k in list(tx_keys or []) + [canonical_tx_id, binance_order_id, submitted_tx]:
+        nk = (str(k or "")).strip().lower()
+        if nk and nk not in ("wallet", "wallet_balance") and nk not in clean_keys:
+            clean_keys.append(nk)
+    if not clean_keys:
+        return {"claimed": False, "already_used": False, "error": "No valid transaction key to claim."}
+
+    now = datetime.now().isoformat()
+    uid = int(telegram_id or 0)
+    credit = round(max(0.0, float(wallet_credit_amount or 0.0)), 2)
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        db.row_factory = aiosqlite.Row
+        await db.execute("PRAGMA busy_timeout = 5000;")
+        try:
+            await db.execute("BEGIN IMMEDIATE;")
+
+            placeholders = ",".join("?" for _ in clean_keys)
+            cur = await db.execute(
+                f"SELECT tx_key, order_id, telegram_id, outcome FROM used_binance_transactions WHERE tx_key IN ({placeholders}) LIMIT 1",
+                clean_keys,
+            )
+            existing = await cur.fetchone()
+            if existing:
+                await db.execute("ROLLBACK;")
+                return {
+                    "claimed": False,
+                    "already_used": True,
+                    "existing_order_id": existing["order_id"],
+                    "existing_outcome": existing["outcome"],
+                }
+
+            for k in clean_keys:
+                await db.execute(
+                    """
+                    INSERT INTO used_binance_transactions
+                        (tx_key, canonical_tx_id, binance_order_id, submitted_tx, telegram_id, order_id, purpose, received_amount, expected_amount, wallet_credited, outcome, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        k,
+                        str(canonical_tx_id or submitted_tx).strip(),
+                        str(binance_order_id or "").strip(),
+                        str(submitted_tx or canonical_tx_id).strip(),
+                        uid,
+                        str(order_id or "").strip(),
+                        str(purpose or "ORDER").strip(),
+                        round(float(received_amount or 0.0), 2),
+                        round(float(expected_amount or 0.0), 2),
+                        credit,
+                        str(outcome or "COMPLETED").strip(),
+                        now,
+                    ),
+                )
+
+            new_balance = None
+            if credit > 0 and uid > 0:
+                await db.execute(
+                    "INSERT OR IGNORE INTO users (telegram_id, username, first_name, balance) VALUES (?, '', 'User', 0.0)",
+                    (uid,),
+                )
+                await db.execute(
+                    "UPDATE users SET balance = ROUND(COALESCE(balance, 0.0) + ?, 2) WHERE telegram_id = ?",
+                    (credit, uid),
+                )
+                bal_cur = await db.execute("SELECT balance FROM users WHERE telegram_id = ?", (uid,))
+                bal_row = await bal_cur.fetchone()
+                new_balance = round(float(bal_row[0] or 0.0), 2) if bal_row else credit
+            elif uid > 0:
+                bal_cur = await db.execute("SELECT balance FROM users WHERE telegram_id = ?", (uid,))
+                bal_row = await bal_cur.fetchone()
+                new_balance = round(float(bal_row[0] or 0.0), 2) if bal_row else 0.0
+
+            if order_id:
+                set_parts = ["updated_at = ?"]
+                set_vals = [now]
+                if order_new_status:
+                    set_parts.append("status = ?")
+                    set_vals.append(order_new_status)
+                if order_admin_notes is not None:
+                    set_parts.append("admin_notes = ?")
+                    set_vals.append(order_admin_notes)
+                if order_binance_tx_id:
+                    set_parts.append("binance_tx_id = ?")
+                    set_vals.append(str(order_binance_tx_id).strip())
+                set_vals.append(order_id)
+                await db.execute(
+                    f"UPDATE orders SET {', '.join(set_parts)} WHERE order_id = ?",
+                    set_vals,
+                )
+
+            await db.commit()
+        except aiosqlite.IntegrityError:
+            try:
+                await db.execute("ROLLBACK;")
+            except Exception:
+                pass
+            return {"claimed": False, "already_used": True}
+        except Exception as e:
+            try:
+                await db.execute("ROLLBACK;")
+            except Exception:
+                pass
+            return {"claimed": False, "already_used": False, "error": str(e)}
+
+    try:
+        from cloud_backup import schedule_cloud_backup
+        schedule_cloud_backup(reason="binance_tx_claim", urgent=True)
+    except Exception:
+        pass
+
+    return {
+        "claimed": True,
+        "already_used": False,
+        "wallet_credited": credit,
+        "new_balance": new_balance,
+    }
+
+
+async def mark_order_status(
+    order_id: str,
+    status: str,
+    admin_notes: str = None,
+    binance_tx_id: str = None,
+):
+    """Updates an order's status, optional notes, and optional Binance TxID."""
+    async with get_db() as db:
+        now = datetime.now().isoformat()
+        parts = ["status = ?", "updated_at = ?"]
+        vals = [status, now]
+        if admin_notes is not None:
+            parts.append("admin_notes = ?")
+            vals.append(admin_notes)
+        if binance_tx_id is not None:
+            parts.append("binance_tx_id = ?")
+            vals.append(binance_tx_id.strip())
+        vals.append(order_id)
+        await db.execute(f"UPDATE orders SET {', '.join(parts)} WHERE order_id = ?", vals)
+        await db.commit()
+
+
+async def get_pending_verification_orders(max_age_minutes: int = 180) -> list:
+    """
+    Returns recent PENDING_VERIFICATION orders that have a submitted Binance TxID
+    so the background auto-verifier can settle them automatically.
+    """
+    async with get_db() as db:
+        cursor = await db.execute(
+            """
+            SELECT o.*, p.delivery_instructions, u.username, u.first_name
+            FROM orders o
+            LEFT JOIN products p ON o.product_id = p.id
+            LEFT JOIN users u ON o.telegram_id = u.telegram_id
+            WHERE o.status = 'PENDING_VERIFICATION'
+              AND o.binance_tx_id IS NOT NULL
+              AND TRIM(o.binance_tx_id) != ''
+              AND UPPER(TRIM(o.binance_tx_id)) NOT IN ('WALLET', 'WALLET_BALANCE')
+              AND datetime(o.updated_at) >= datetime('now', ?)
+            ORDER BY o.updated_at ASC
+            LIMIT 25
+            """,
+            (f"-{max(5, int(max_age_minutes))} minutes",),
+        )
+        return [dict(r) for r in await cursor.fetchall()]
 
 async def complete_order(order_id: str, delivered_data: str):
     async with get_db() as db:
