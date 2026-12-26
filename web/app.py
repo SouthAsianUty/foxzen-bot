@@ -1427,3 +1427,12 @@ async def api_quick_import_product(
         "message": f"Successfully imported '{name}' to your bot store!",
         "product_id": new_prod_id
     })
+
+# --- Qamify-Style SPA Catch-All Fallback Route ---
+# Any unknown path (e.g. /tytt, /promo, /vip) renders the Storefront Homepage cleanly
+# with the next rotating Hero Animation (1..9 -> repeats) instead of showing a 404!
+@web_app.get("/{full_path:path}", response_class=HTMLResponse)
+async def storefront_catchall(request: Request, full_path: str):
+    if full_path.startswith("api/") or full_path.startswith("static/") or full_path.startswith("uploads/"):
+        raise HTTPException(status_code=404, detail="Not Found")
+    return await public_storefront_home(request=request, cat="all", tg_auth=request.query_params.get("tg_auth"))

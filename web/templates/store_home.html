@@ -2,6 +2,38 @@
 
 {% block title %}Foxzen Digital — Smart Tools for Your Digital Life{% endblock %}
 
+{% block extra_head %}
+<style>
+    @keyframes fxMarqueeL { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+    @keyframes fxMarqueeR { 0% { transform: translateX(-50%); } 100% { transform: translateX(0); } }
+    @keyframes fxOrbitCW { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    @keyframes fxOrbitCCW { 0% { transform: rotate(0deg); } 100% { transform: rotate(-360deg); } }
+    @keyframes fxRadarRing {
+        0% { transform: scale(0.35); opacity: 0.75; }
+        100% { transform: scale(1.35); opacity: 0; }
+    }
+    @keyframes fxBubbleBob {
+        0%, 100% { transform: translateY(0px) scale(1); }
+        50% { transform: translateY(-11px) scale(1.04); }
+    }
+    @keyframes fxFlipY {
+        0% { transform: perspective(900px) rotateY(-90deg) scale(0.92); opacity: 0.25; }
+        100% { transform: perspective(900px) rotateY(0deg) scale(1); opacity: 1; }
+    }
+    @keyframes fxSlideIn {
+        0% { transform: translateY(12px) scale(0.96); opacity: 0; }
+        100% { transform: translateY(0) scale(1); opacity: 1; }
+    }
+    .fx-marquee-l { display: flex; width: max-content; animation: fxMarqueeL 16s linear infinite; }
+    .fx-marquee-r { display: flex; width: max-content; animation: fxMarqueeR 18s linear infinite; }
+    .fx-orbit-cw { animation: fxOrbitCW 18s linear infinite; }
+    .fx-orbit-ccw { animation: fxOrbitCCW 18s linear infinite; }
+    .fx-radar-ring { animation: fxRadarRing 2.8s cubic-bezier(0.2, 0.7, 0.4, 1) infinite; }
+    .fx-flip-in { animation: fxFlipY 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+    .fx-slide-in { animation: fxSlideIn 0.4s cubic-bezier(0.22, 1, 0.36, 1) both; }
+</style>
+{% endblock %}
+
 {% block content %}
 <!-- 1. Hero Section (Qamify-style 2-Column + Animated Floating Product Showcase + 4-Stat Bar) -->
 <section class="fx-hero-bg border-b border-slate-200/80 overflow-hidden">
@@ -54,52 +86,38 @@
                 </div>
             </div>
 
-            <!-- Right Column: Animated Qamify-Style Floating Product Showcase -->
+            <!-- Right Column: 9-Style Rotating Qamify-Inspired Animated Showcase -->
             <div class="lg:col-span-5 flex flex-col items-center">
-                <div class="relative w-full max-w-[330px]">
-                    <!-- Dynamic radial aura that morphs color per active product -->
+                <div class="relative w-full max-w-[370px]">
+                    <!-- Dynamic radial aura that morphs color -->
                     <div id="showcaseAura" class="absolute -inset-6 rounded-full blur-3xl pointer-events-none transition-all duration-700"
-                         style="background: radial-gradient(circle, rgba(16,185,129,0.28) 0%, rgba(255,46,121,0.12) 55%, transparent 75%);"></div>
+                         style="background: radial-gradient(circle, rgba(16,185,129,0.26) 0%, rgba(255,46,121,0.12) 55%, transparent 75%);"></div>
 
-                    <!-- Floating Showcase Stage -->
-                    <div onclick="filterByShowcaseBrand()" id="showcaseCard"
-                         class="relative cursor-pointer bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-[28px] p-8 shadow-2xl shadow-slate-900/[0.07] flex flex-col items-center justify-center text-center transition hover:border-slate-300">
-                        <!-- Subtle spinning orbital ring -->
-                        <div class="relative w-32 h-32 flex items-center justify-center mb-5 fx-float">
-                            <div class="absolute inset-0 rounded-full border border-dashed border-slate-200/90 fx-arc-spin"></div>
-                            <div id="showcaseIconWrap" class="relative w-24 h-24 rounded-3xl flex items-center justify-center shadow-lg border border-white transition-all duration-500"
-                                 style="background: #ECFDF5; color: #047857;">
-                                <img id="showcaseLogoImg" src="{{ hero_brands[0].icon_url }}" alt="{{ hero_brands[0].name }}"
-                                     class="w-14 h-14 rounded-2xl object-contain fx-pop"
-                                     onerror="this.style.display='none';document.getElementById('showcaseMono').style.display='inline';">
-                                <span id="showcaseMono" class="font-extrabold text-3xl tracking-tight" style="display:none;">{{ hero_brands[0].mono }}</span>
-                            </div>
-                        </div>
-
-                        <span id="showcasePill" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#0F172A] text-white text-xs font-bold tracking-wide shadow-sm transition-all">
-                            {{ hero_brands[0].name }}
-                        </span>
-                        <span id="showcaseTag" class="mt-2.5 text-xs font-medium text-slate-400">
-                            {{ hero_brands[0].tag }} · Tap to browse live plans →
-                        </span>
-                    </div>
+                    <!-- Dynamic 9-Animation Stage Container -->
+                    <div id="heroAnimStage" class="relative min-h-[296px] flex flex-col items-center justify-center"></div>
                 </div>
 
-                <!-- 12-Brand Animated Interactive Dock (Exact Qamify Row) -->
-                <div class="mt-6 flex flex-wrap justify-center gap-2 max-w-md">
+                <!-- 12-Brand Interactive Dock + Subtle Animation Style Switcher -->
+                <div class="mt-5 flex flex-wrap justify-center gap-2 max-w-md">
                     {% for b in hero_brands %}
                     <button type="button"
                             onclick="selectShowcaseBrand({{ loop.index0 }}, true)"
                             id="heroBrandBtn_{{ loop.index0 }}"
                             title="{{ b.name }}"
-                            class="w-10 h-10 rounded-xl border flex items-center justify-center transition-all duration-300 shadow-2xs {% if loop.first %}border-emerald-500 ring-2 ring-emerald-500/25 -translate-y-1 scale-105{% else %}border-slate-200 hover:border-slate-300 hover:-translate-y-0.5{% endif %}"
+                            class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl border flex items-center justify-center transition-all duration-300 shadow-2xs {% if loop.first %}border-emerald-500 ring-2 ring-emerald-500/25 -translate-y-1 scale-105{% else %}border-slate-200 hover:border-slate-300 hover:-translate-y-0.5{% endif %}"
                             style="background: {{ b.bg }}; color: {{ b.fg }};">
-                        <img src="{{ b.icon_url }}" alt="{{ b.name }}" class="w-6 h-6 rounded-md object-contain"
-                             onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
-                        <span class="text-[10px] font-extrabold" style="display:none;">{{ b.mono }}</span>
+                        <img src="{{ b.icon_url }}" alt="{{ b.name }}" class="w-5 h-5 sm:w-6 sm:h-6 rounded-md object-contain"
+                             onerror="this.src='/static/foxzen_icon.png';this.onerror=null;">
                     </button>
                     {% endfor %}
                 </div>
+
+                <button type="button" onclick="cycleHeroAnimationStyle()" id="animStyleBadge"
+                    class="mt-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/80 hover:bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-500 hover:text-[#0F172A] transition shadow-2xs">
+                    <i class="fa-solid fa-wand-magic-sparkles text-pink-500 text-[10px]"></i>
+                    <span id="animStyleLabel">Spotlight · 1/9</span>
+                    <i class="fa-solid fa-chevron-right text-[9px] opacity-60"></i>
+                </button>
             </div>
         </div>
 
@@ -333,45 +351,54 @@
     let activeShowcaseIdx = 0;
     let activeCat = "{{ selected_cat or 'all' }}";
     let showcaseTimer = null;
+    let activeAnimStyle = 0;
 
-    function selectShowcaseBrand(idx, resetTimer = false) {
-        activeShowcaseIdx = idx;
-        const b = heroBrands[idx];
-        if (!b) return;
+    const ANIM_STYLES = [
+        { name: 'Orbital Spotlight', render: renderStyleSpotlight },
+        { name: 'Solar Orbit Ring', render: renderStyleOrbitRing },
+        { name: 'App Wall Wave', render: renderStyleAppWall },
+        { name: 'Dual Marquee Stream', render: renderStyleMarquee },
+        { name: '3D Deck Shuffle', render: renderStyleDeckShuffle },
+        { name: 'Radar Constellation', render: renderStyleRadar },
+        { name: '3D Flip Showcase', render: renderStyleFlipCard },
+        { name: 'Zero-G Bubble Cloud', render: renderStyleBubbleCloud },
+        { name: 'Live Instant Feed', render: renderStyleLiveFeed },
+    ];
 
-        const wrap = document.getElementById('showcaseIconWrap');
-        const img = document.getElementById('showcaseLogoImg');
-        const mono = document.getElementById('showcaseMono');
-        const pill = document.getElementById('showcasePill');
-        const tag = document.getElementById('showcaseTag');
-        const aura = document.getElementById('showcaseAura');
-
-        if (wrap) {
-            wrap.style.background = b.bg;
-            wrap.style.color = b.fg;
+    function pickRotatingAnimationIndex() {
+        try {
+            const key = 'fx_hero_anim_idx_v1';
+            const prev = parseInt(localStorage.getItem(key) || '-1', 10);
+            const next = isNaN(prev) ? 0 : (prev + 1) % ANIM_STYLES.length;
+            localStorage.setItem(key, String(next));
+            return next;
+        } catch (e) {
+            return Math.floor(Math.random() * ANIM_STYLES.length);
         }
-        if (aura) {
+    }
+
+    function filterByBrandName(brandName) {
+        const input = document.getElementById('storeSearchInput');
+        if (input) {
+            input.value = (brandName || '').split(' ')[0];
+            activeCat = 'all';
+            updateCatPillStyles();
+            applyStoreFilters();
+            document.getElementById('products').scrollIntoView({ behavior: 'smooth' });
+        }
+    }
+
+    function filterByShowcaseBrand() {
+        const b = heroBrands[activeShowcaseIdx];
+        if (b) filterByBrandName(b.name);
+    }
+
+    function updateDockAndAura(idx) {
+        const b = heroBrands[idx] || heroBrands[0];
+        const aura = document.getElementById('showcaseAura');
+        if (aura && b) {
             aura.style.background = `radial-gradient(circle, ${b.glow || 'rgba(16,185,129,0.25)'} 0%, rgba(255,46,121,0.10) 55%, transparent 75%)`;
         }
-        if (img && mono) {
-            img.classList.remove('fx-pop');
-            void img.offsetWidth;
-            if (b.icon_url) {
-                img.src = b.icon_url;
-                img.alt = b.name;
-                img.style.display = 'block';
-                img.classList.add('fx-pop');
-                mono.style.display = 'none';
-                mono.textContent = b.mono;
-            } else {
-                img.style.display = 'none';
-                mono.style.display = 'inline';
-                mono.textContent = b.mono;
-            }
-        }
-        if (pill) pill.textContent = b.name;
-        if (tag) tag.textContent = b.tag + ' · Tap to browse live plans →';
-
         heroBrands.forEach((_, i) => {
             const btn = document.getElementById('heroBrandBtn_' + i);
             if (!btn) return;
@@ -383,7 +410,252 @@
                 btn.classList.add('border-slate-200');
             }
         });
+    }
 
+    // --- STYLE 1: Orbital Spotlight ---
+    function renderStyleSpotlight(stage, idx) {
+        const b = heroBrands[idx];
+        stage.innerHTML = `
+            <div onclick="filterByShowcaseBrand()" class="w-full max-w-[330px] cursor-pointer bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-[28px] p-8 shadow-2xl shadow-slate-900/[0.07] flex flex-col items-center text-center transition hover:border-slate-300">
+                <div class="relative w-32 h-32 flex items-center justify-center mb-5 fx-float">
+                    <div class="absolute inset-0 rounded-full border border-dashed border-slate-300/80 fx-arc-spin"></div>
+                    <div class="relative w-24 h-24 rounded-3xl flex items-center justify-center shadow-lg border-2 border-white" style="background:${b.bg};">
+                        <img src="${b.icon_url}" alt="${b.name}" class="w-14 h-14 rounded-2xl object-contain fx-pop" onerror="this.src='/static/foxzen_icon.png';">
+                    </div>
+                </div>
+                <span class="px-4 py-1.5 rounded-full bg-[#0F172A] text-white text-xs font-bold tracking-wide shadow-sm">${b.name}</span>
+                <span class="mt-2 text-xs font-medium text-slate-400">${b.tag} · Tap to browse live plans →</span>
+            </div>`;
+    }
+
+    // --- STYLE 2: Solar Orbit Ring ---
+    function renderStyleOrbitRing(stage, idx) {
+        const ringBrands = heroBrands.slice(0, 8);
+        const radius = 108;
+        const nodes = ringBrands.map((b, i) => {
+            const angle = (i / ringBrands.length) * Math.PI * 2;
+            const x = Math.round(Math.cos(angle) * radius);
+            const y = Math.round(Math.sin(angle) * radius);
+            return `
+                <button type="button" onclick="filterByBrandName('${b.name}')" title="${b.name}"
+                    class="absolute w-11 h-11 rounded-2xl border-2 border-white shadow-md flex items-center justify-center fx-orbit-ccw hover:scale-110 transition"
+                    style="left:calc(50% + ${x}px - 22px);top:calc(50% + ${y}px - 22px);background:${b.bg};">
+                    <img src="${b.icon_url}" alt="${b.name}" class="w-6 h-6 rounded-md object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                </button>`;
+        }).join('');
+        stage.innerHTML = `
+            <div class="relative w-[280px] h-[280px] flex items-center justify-center">
+                <div class="absolute inset-6 rounded-full border border-dashed border-slate-300/90"></div>
+                <div class="absolute inset-14 rounded-full border border-pink-200/70"></div>
+                <div class="relative z-10 w-20 h-20 rounded-3xl bg-white border border-slate-200 shadow-xl flex flex-col items-center justify-center gap-0.5 cursor-pointer" onclick="filterByShowcaseBrand()">
+                    <img src="/static/foxzen_icon.png" alt="Foxzen" class="w-11 h-11 rounded-xl">
+                    <span class="text-[9px] font-extrabold tracking-wider text-slate-600">LIVE</span>
+                </div>
+                <div class="absolute inset-0 fx-orbit-cw">${nodes}</div>
+            </div>`;
+    }
+
+    // --- STYLE 3: Isometric App Wall Wave ---
+    function renderStyleAppWall(stage, idx) {
+        const tiles = heroBrands.map((b, i) => {
+            const isActive = i === idx;
+            return `
+                <button type="button" onclick="filterByBrandName('${b.name}')" title="${b.name}"
+                    class="h-16 rounded-2xl border flex flex-col items-center justify-center gap-1 transition-all duration-300 ${isActive ? 'scale-110 border-pink-400 ring-4 ring-pink-500/15 shadow-lg z-10' : 'border-slate-200/80 opacity-85 hover:opacity-100 hover:scale-105'}"
+                    style="background:${isActive ? '#FFFFFF' : b.bg};">
+                    <img src="${b.icon_url}" alt="${b.name}" class="w-7 h-7 rounded-lg object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                    <span class="text-[9px] font-bold text-slate-700 truncate max-w-[62px]">${b.name.split(' ')[0]}</span>
+                </button>`;
+        }).join('');
+        const active = heroBrands[idx];
+        stage.innerHTML = `
+            <div class="w-full bg-white/95 border border-slate-200 rounded-[26px] p-5 shadow-xl shadow-slate-900/[0.06] space-y-3">
+                <div class="flex items-center justify-between text-xs px-1">
+                    <span class="font-extrabold text-[#0F172A]">${active.name}</span>
+                    <span class="text-emerald-600 font-semibold">● Instant Sync</span>
+                </div>
+                <div class="grid grid-cols-4 gap-2.5">${tiles}</div>
+            </div>`;
+    }
+
+    // --- STYLE 4: Dual Infinite Marquee Stream ---
+    function renderStyleMarquee(stage) {
+        const mkRow = (arr) => arr.concat(arr).map(b => `
+            <button type="button" onclick="filterByBrandName('${b.name}')"
+                class="mx-1.5 px-3.5 py-2.5 rounded-2xl bg-white border border-slate-200 shadow-sm flex items-center gap-2.5 shrink-0 hover:border-slate-400 transition">
+                <span class="w-8 h-8 rounded-xl flex items-center justify-center" style="background:${b.bg};">
+                    <img src="${b.icon_url}" alt="${b.name}" class="w-5 h-5 rounded object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                </span>
+                <span class="text-left">
+                    <span class="block text-xs font-bold text-[#0F172A]">${b.name}</span>
+                    <span class="block text-[10px] text-emerald-600 font-semibold">Instant · Live</span>
+                </span>
+            </button>`).join('');
+        const row1 = mkRow(heroBrands.slice(0, 6));
+        const row2 = mkRow(heroBrands.slice(6, 12));
+        stage.innerHTML = `
+            <div class="w-full bg-white/90 border border-slate-200 rounded-[28px] py-6 shadow-xl shadow-slate-900/[0.06] overflow-hidden space-y-4">
+                <div class="px-5 flex items-center justify-between">
+                    <span class="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]"><img src="/static/foxzen_icon.png" class="w-4 h-4 rounded"> Live Catalog Stream</span>
+                    <span class="text-[11px] font-semibold text-emerald-600">50+ Tools</span>
+                </div>
+                <div class="overflow-hidden"><div class="fx-marquee-l">${row1}</div></div>
+                <div class="overflow-hidden"><div class="fx-marquee-r">${row2}</div></div>
+                <p class="text-center text-[11px] text-slate-400">Tap any tool to filter live stock below</p>
+            </div>`;
+    }
+
+    // --- STYLE 5: Stacked 3D Deck Shuffle ---
+    function renderStyleDeckShuffle(stage, idx) {
+        const cards = [2, 1, 0].map(offset => {
+            const b = heroBrands[(idx + offset) % heroBrands.length];
+            const rot = offset === 0 ? 0 : (offset === 1 ? 6 : -6);
+            const ty = offset * 10;
+            const sc = 1 - offset * 0.06;
+            const op = 1 - offset * 0.18;
+            return `
+                <div onclick="filterByBrandName('${b.name}')"
+                     class="absolute inset-0 cursor-pointer bg-white border border-slate-200 rounded-[26px] p-6 shadow-xl flex flex-col items-center justify-center text-center transition-all duration-500 ${offset === 0 ? 'fx-slide-in z-30' : (offset === 1 ? 'z-20' : 'z-10')}"
+                     style="transform:translateY(${ty}px) rotate(${rot}deg) scale(${sc});opacity:${op};">
+                    <div class="w-20 h-20 rounded-3xl flex items-center justify-center shadow-md mb-4 border border-white" style="background:${b.bg};">
+                        <img src="${b.icon_url}" alt="${b.name}" class="w-12 h-12 rounded-xl object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                    </div>
+                    <p class="text-base font-extrabold text-[#0F172A]">${b.name}</p>
+                    <p class="text-xs text-slate-400 mt-1">${b.tag} · Verified Stock</p>
+                    <span class="mt-3 px-4 py-1 rounded-full bg-[#0F172A] text-white text-[11px] font-bold">Explore Plans →</span>
+                </div>`;
+        }).join('');
+        stage.innerHTML = `<div class="relative w-[270px] h-[250px] my-3">${cards}</div>`;
+    }
+
+    // --- STYLE 6: Radar Pulse Constellation ---
+    function renderStyleRadar(stage, idx) {
+        const satPositions = [
+            { x: -102, y: -64 }, { x: 102, y: -58 }, { x: -115, y: 24 },
+            { x: 112, y: 32 }, { x: -64, y: 92 }, { x: 68, y: 90 }
+        ];
+        const sats = satPositions.map((pos, i) => {
+            const b = heroBrands[(idx + i) % heroBrands.length];
+            return `
+                <button type="button" onclick="filterByBrandName('${b.name}')" title="${b.name}"
+                    class="absolute w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-lg flex items-center justify-center hover:scale-110 transition fx-pop"
+                    style="left:calc(50% + ${pos.x}px - 24px);top:calc(50% + ${pos.y}px - 24px);animation-delay:${i * 70}ms;">
+                    <img src="${b.icon_url}" alt="${b.name}" class="w-7 h-7 rounded-lg object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                </button>`;
+        }).join('');
+        stage.innerHTML = `
+            <div class="relative w-[290px] h-[280px] flex items-center justify-center">
+                <div class="absolute w-44 h-44 rounded-full border-2 border-emerald-400/50 fx-radar-ring"></div>
+                <div class="absolute w-44 h-44 rounded-full border-2 border-pink-400/40 fx-radar-ring" style="animation-delay:1.4s;"></div>
+                <div class="absolute w-56 h-56 rounded-full border border-slate-200/80"></div>
+                <div class="relative z-10 w-20 h-20 rounded-full bg-white border-2 border-slate-200 shadow-xl flex items-center justify-center">
+                    <img src="/static/foxzen_icon.png" alt="Foxzen" class="w-12 h-12 rounded-2xl">
+                </div>
+                ${sats}
+            </div>`;
+    }
+
+    // --- STYLE 7: 3D Perspective Flip Showcase ---
+    function renderStyleFlipCard(stage, idx) {
+        const b = heroBrands[idx];
+        stage.innerHTML = `
+            <div onclick="filterByShowcaseBrand()" class="w-full max-w-[325px] cursor-pointer rounded-[28px] p-7 border border-slate-200 shadow-2xl shadow-slate-900/[0.08] text-center fx-flip-in"
+                 style="background:linear-gradient(145deg, #FFFFFF 0%, ${b.bg} 100%);">
+                <div class="flex items-center justify-between mb-5">
+                    <span class="px-2.5 py-0.5 rounded-full bg-white/90 border border-slate-200 text-[10px] font-bold text-slate-600">${b.tag}</span>
+                    <img src="/static/foxzen_icon.png" class="w-5 h-5 rounded-md">
+                </div>
+                <div class="w-24 h-24 mx-auto rounded-3xl bg-white shadow-lg border border-slate-100 flex items-center justify-center mb-4">
+                    <img src="${b.icon_url}" alt="${b.name}" class="w-14 h-14 rounded-2xl object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                </div>
+                <h3 class="text-lg font-extrabold text-[#0F172A]">${b.name}</h3>
+                <p class="text-xs text-emerald-700 font-semibold mt-1">⚡ Auto-delivered in seconds</p>
+            </div>`;
+    }
+
+    // --- STYLE 8: Zero-Gravity Bubble Cloud ---
+    function renderStyleBubbleCloud(stage) {
+        const spots = [
+            { x: 18, y: 18, sz: 58, d: '3.6s', del: '0s' },
+            { x: 105, y: 6, sz: 68, d: '4.2s', del: '0.4s' },
+            { x: 205, y: 20, sz: 56, d: '3.9s', del: '0.8s' },
+            { x: 280, y: 42, sz: 52, d: '4.5s', del: '0.2s' },
+            { x: 12, y: 112, sz: 62, d: '4.1s', del: '0.6s' },
+            { x: 116, y: 98, sz: 76, d: '3.7s', del: '0.1s' },
+            { x: 222, y: 112, sz: 64, d: '4.4s', del: '0.9s' },
+            { x: 56, y: 196, sz: 58, d: '3.8s', del: '0.5s' },
+            { x: 162, y: 198, sz: 60, d: '4.3s', del: '0.3s' },
+            { x: 256, y: 192, sz: 54, d: '4.0s', del: '0.7s' },
+        ];
+        const bubbles = spots.map((s, i) => {
+            const b = heroBrands[i % heroBrands.length];
+            const imgSz = Math.round(s.sz * 0.56);
+            return `
+                <button type="button" onclick="filterByBrandName('${b.name}')" title="${b.name}"
+                    class="absolute rounded-full bg-white border border-slate-200/90 shadow-lg flex items-center justify-center hover:scale-110 transition"
+                    style="left:${s.x}px;top:${s.y}px;width:${s.sz}px;height:${s.sz}px;animation:fxBubbleBob ${s.d} ease-in-out ${s.del} infinite;">
+                    <img src="${b.icon_url}" alt="${b.name}" style="width:${imgSz}px;height:${imgSz}px;" class="rounded-xl object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                </button>`;
+        }).join('');
+        stage.innerHTML = `<div class="relative w-[345px] h-[270px]">${bubbles}</div>`;
+    }
+
+    // --- STYLE 9: Live Instant-Delivery Feed ---
+    function renderStyleLiveFeed(stage, idx) {
+        const rows = [0, 1, 2].map(offset => {
+            const b = heroBrands[(idx + offset) % heroBrands.length];
+            const times = ['0.4s · Just now', '0.6s · 12s ago', '0.5s · 28s ago'];
+            return `
+                <div onclick="filterByBrandName('${b.name}')"
+                     class="cursor-pointer p-3 rounded-2xl border flex items-center justify-between gap-3 transition ${offset === 0 ? 'bg-emerald-50/70 border-emerald-200 fx-slide-in' : 'bg-[#F8FAFC] border-slate-200/70 hover:bg-white'}">
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center shrink-0">
+                            <img src="${b.icon_url}" alt="${b.name}" class="w-6 h-6 rounded object-contain" onerror="this.src='/static/foxzen_icon.png';">
+                        </span>
+                        <div class="min-w-0">
+                            <p class="text-xs font-bold text-[#0F172A] truncate">${b.name}</p>
+                            <p class="text-[11px] text-slate-500">Delivered via @foxzen_bot</p>
+                        </div>
+                    </div>
+                    <span class="text-[10px] font-bold text-emerald-700 bg-white px-2.5 py-1 rounded-full border border-emerald-200 shrink-0">✓ ${times[offset]}</span>
+                </div>`;
+        }).join('');
+        stage.innerHTML = `
+            <div class="w-full max-w-[350px] bg-white border border-slate-200 rounded-[26px] p-4 shadow-xl shadow-slate-900/[0.06] space-y-2.5">
+                <div class="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
+                    <span class="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0F172A]">
+                        <span class="pulse-dot"></span> Instant Delivery Engine
+                    </span>
+                    <span class="text-[10px] font-mono text-slate-400">24/7 AUTO</span>
+                </div>
+                ${rows}
+            </div>`;
+    }
+
+    function renderActiveHeroStage(forceFullRender = false) {
+        const stage = document.getElementById('heroAnimStage');
+        const label = document.getElementById('animStyleLabel');
+        if (!stage) return;
+        const styleObj = ANIM_STYLES[activeAnimStyle] || ANIM_STYLES[0];
+        if (label) label.textContent = `${styleObj.name} · ${activeAnimStyle + 1}/${ANIM_STYLES.length}`;
+
+        // Continuous CSS-only animations (Orbit Ring=1, Marquee=3, Bubble Cloud=7) only need initial DOM build
+        const isContinuous = (activeAnimStyle === 1 || activeAnimStyle === 3 || activeAnimStyle === 7);
+        if (!isContinuous || forceFullRender || !stage.innerHTML.trim()) {
+            styleObj.render(stage, activeShowcaseIdx);
+        }
+        updateDockAndAura(activeShowcaseIdx);
+    }
+
+    function cycleHeroAnimationStyle() {
+        activeAnimStyle = (activeAnimStyle + 1) % ANIM_STYLES.length;
+        try { localStorage.setItem('fx_hero_anim_idx_v1', String(activeAnimStyle)); } catch (e) {}
+        renderActiveHeroStage(true);
+    }
+
+    function selectShowcaseBrand(idx, resetTimer = false) {
+        activeShowcaseIdx = idx;
+        renderActiveHeroStage(false);
         if (resetTimer) startShowcaseAutoCycle();
     }
 
@@ -393,20 +665,7 @@
             if (heroBrands.length > 1) {
                 selectShowcaseBrand((activeShowcaseIdx + 1) % heroBrands.length, false);
             }
-        }, 3200);
-    }
-
-    function filterByShowcaseBrand() {
-        const b = heroBrands[activeShowcaseIdx];
-        if (!b) return;
-        const input = document.getElementById('storeSearchInput');
-        if (input) {
-            input.value = b.name.split(' ')[0];
-            activeCat = 'all';
-            updateCatPillStyles();
-            applyStoreFilters();
-            document.getElementById('products').scrollIntoView({ behavior: 'smooth' });
-        }
+        }, 2900);
     }
 
     function selectCategory(slug) {
@@ -470,6 +729,8 @@
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        activeAnimStyle = pickRotatingAnimationIndex();
+        renderActiveHeroStage(true);
         updateCatPillStyles();
         applyStoreFilters();
         startShowcaseAutoCycle();
