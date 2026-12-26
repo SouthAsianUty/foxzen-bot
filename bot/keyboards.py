@@ -2,52 +2,67 @@ import re
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, CopyTextButton
 
 # Official Foxzen Digital Telegram Custom Emoji IDs (Pack: t.me/addemoji/foxzen_brands_by_foxzen_bot)
-# Displayed natively inside InlineKeyboardButtons via Telegram Bot API icon_custom_emoji_id
+# Uses ANIMATED .tgs brand emojis for all supported apps + crisp Foxzen 100x100 brand badges for remaining brands!
 BRAND_CUSTOM_EMOJI_IDS = {
     "foxzen": "6161268218339009346",
-    "elevenlabs": "6161275472538774645",
-    "windows": "6161253675579746529",
-    "vpn": "6161213594944939324",
-    "chatgpt": "6161350488437565267",
+    "wallet_usdt": "6161485006813274048",    # Animated USDT
+    "telegram": "6159023007005156328",       # Animated Telegram
+    "chatgpt": "6160972600034994351",        # Animated ChatGPT
+    "codex": "6161119921708213822",          # Animated Copilot / Codex
     "claude": "6161455053711352317",
-    "codex": "6160941358442882340",
     "muse": "6161477804153119439",
-    "gemini": "6161417575826726605",
-    "grok": "6161286162712372220",
+    "gemini": "6161451020737062866",         # Animated Google
+    "grok": "6158719876803344012",           # Animated X / Grok
     "lovable": "6159077991176479956",
-    "cursor": "6161338849076194108",
+    "cursor": "6159211620493960231",         # Animated VS / Cursor Code
     "perplexity": "6161320445141330975",
-    "midjourney": "6161331341473358718",
+    "midjourney": "6161080785966212467",     # Animated Midjourney
     "heygen": "6159189862189638769",
     "kling": "6160986696117660320",
-    "capcut": "6161236001789322344",
+    "capcut": "6161012083669348161",         # Animated CapCut
     "canva": "6160955196827508648",
-    "adobe": "6161056824343667948",
-    "figma": "6161426612437920006",
+    "adobe": "6161410794073367866",          # Animated Adobe Photoshop / Creative
+    "figma": "6160998030536352442",          # Animated Figma
     "photoroom": "6161225792652058999",
-    "prime": "6161384989909854201",
-    "netflix": "6161146833973289556",
-    "spotify": "6160931716241303215",
-    "youtube": "6161075971307873429",
+    "prime": "6161083977126914054",          # Animated Amazon Prime
+    "netflix": "6161173625979282779",        # Animated Netflix
+    "spotify": "6161038854200499870",        # Animated Spotify
+    "youtube": "6161099258620551470",        # Animated YouTube
     "crunchyroll": "6158942957404693557",
-    "apple_music": "6160971736746566336",
-    "pocketfm": "6160999967566603993",
+    "apple_music": "6161393962096535233",    # Animated Apple Music
+    "pocketfm": "6158728775975576531",       # Animated Podcasts / Audio
     "nordvpn": "6160976371016278188",
     "expressvpn": "6161149312169419699",
     "surfshark": "6161113861509358597",
     "proton": "6161400718080091444",
-    "autodesk": "6158794012233837236",
-    "notion": "6161289280858629856",
-    "office": "6161069129424971087",
-    "linkedin": "6160995152908263586",
+    "vpn": "6161213594944939324",
+    "autodesk": "6161226608695846283",       # Animated Maya / Autodesk 3D
+    "notion": "6161282331601544225",         # Animated Notion
+    "office": "6161330057278137911",         # Animated Microsoft 365
+    "windows": "6161330057278137911",        # Animated Microsoft Windows
+    "linkedin": "6158977639265608691",       # Animated LinkedIn
     "jetbrains": "6158704603899634325",
-    "github": "6161346309434385202",
+    "github": "6161205696500082402",         # Animated GitHub
     "coursera": "6161476807720707053",
     "udemy": "6161230250828113285",
     "duolingo": "6159045121791763677",
-    "vidiq": "6161075812394083454",
+    "vidiq": "6161099258620551470",          # Animated YouTube / VidIQ
     "ilovepdf": "6161410330216898868",
-    "outlook": "6159036076590638223",
+    "outlook": "6161330057278137911",        # Animated Microsoft Outlook
+    "elevenlabs": "6161275472538774645",
+    "discord": "6160998052011188359",        # Animated Discord
+    "disney": "6161448336382502233",         # Animated Disney+
+    "hulu": "6161005589678793830",           # Animated Hulu
+    "hbomax": "6161465782539657849",         # Animated Max
+    "steam": "6161139906191043591",          # Animated Steam
+    "playstation": "6159016903856629599",    # Animated PlayStation
+    "xbox": "6160973974424528450",           # Animated Xbox
+    "zoom": "6161482292393945459",           # Animated Zoom
+    "slack": "6161462793242420909",          # Animated Slack
+    "dropbox": "6161218675891249836",        # Animated Dropbox
+    "gdrive": "6161181554488910299",         # Animated Google Drive
+    "instagram": "6161021030086223360",      # Animated Instagram
+    "tiktok": "6161348186335093882",         # Animated TikTok
 }
 
 def _strip_button_prefix_emoji(text: str) -> str:
@@ -102,9 +117,9 @@ def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", chan
         [
             InlineKeyboardButton(text="🛍️ SHOP", callback_data="nav_products", style="primary")
         ],
-        # Row 3: [ 💱 Wallet ] [ 🎉 Freebies ] [ 😃 Profile ]
+        # Row 3: [ Wallet ] [ Freebies ] [ Profile ]
         [
-            InlineKeyboardButton(text="💱 Wallet", callback_data="nav_wallet", style="primary"),
+            InlineKeyboardButton(text="Wallet", callback_data="nav_wallet", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["wallet_usdt"]),
             InlineKeyboardButton(text="🎉 Freebies", callback_data="nav_freebies", style="primary"),
             InlineKeyboardButton(text="😃 Profile", callback_data="nav_profile", style="primary")
         ],
@@ -323,6 +338,19 @@ BRAND_GROUP_RULES = [
     ("photoroom", "📸 PhotoRoom", ["photoroom"]),
     ("elevenlabs", "🎙️ ElevenLabs", ["elevenlabs", "eleven labs"]),
     ("windows", "🪟 Windows", ["windows 10", "windows 11", "windows pro"]),
+    ("discord", "💬 Discord", ["discord", "nitro"]),
+    ("disney", "🏰 Disney+", ["disney"]),
+    ("hulu", "📺 Hulu", ["hulu"]),
+    ("hbomax", "🎬 HBO Max", ["hbo", "max "]),
+    ("steam", "🎮 Steam", ["steam"]),
+    ("playstation", "🎮 PlayStation", ["playstation", "psn", "ps plus"]),
+    ("xbox", "🎮 Xbox", ["xbox", "game pass"]),
+    ("zoom", "📹 Zoom", ["zoom"]),
+    ("slack", "💬 Slack", ["slack"]),
+    ("dropbox", "☁️ Dropbox", ["dropbox"]),
+    ("gdrive", "☁️ Google Drive", ["google drive", "google one"]),
+    ("instagram", "📸 Instagram", ["instagram"]),
+    ("tiktok", "🎵 TikTok", ["tiktok"]),
 ]
 
 def detect_product_brand(product_name: str):

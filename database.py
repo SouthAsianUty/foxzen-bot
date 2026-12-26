@@ -234,16 +234,29 @@ async def init_db():
         
         for k, v in default_settings.items():
             await db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v or "")))
+        await db.commit()
 
-        # White-label sweep: scrub any upstream supplier links/mentions (e.g. qamify.co)
-        # from existing saved product descriptions/instructions and replace with @foxzen_digital
+        # White-label sweep + auto-remove supplier test products ('API Orders Test' / 'API TEST')
+        # Note: commit() above ensures PRAGMA foreign_keys = OFF takes effect outside any open transaction!
         try:
+            await db.execute("PRAGMA foreign_keys = OFF;")
             from text_sanitizer import sanitize_public_text
-            cur = await db.execute("SELECT id, name, description, delivery_instructions FROM products")
+            cur = await db.execute("SELECT id, name, description, delivery_instructions, fulfillment_type, provider_id, provider_product_id FROM products")
             rows = await cur.fetchall()
             scrubbed_any = False
             for r in rows:
-                pid, nm, ds, ins = r[0], r[1] or "", r[2] or "", r[3] or ""
+                pid, nm, ds, ins, ftype, prov_id, prov_pid = r[0], r[1] or "", r[2] or "", r[3] or "", r[4] or "", r[5], r[6]
+                low_nm = nm.strip().lower()
+                if low_nm in ("api orders test", "api test", "test api order", "test product") or "api orders test" in low_nm:
+                    if ftype == "API" and prov_id and prov_pid:
+                        await db.execute(
+                            "INSERT OR IGNORE INTO excluded_provider_products (provider_id, provider_product_id, product_name) VALUES (?, ?, ?)",
+                            (prov_id, str(prov_pid), nm)
+                        )
+                    await db.execute("DELETE FROM stock_items WHERE product_id = ?", (pid,))
+                    await db.execute("DELETE FROM products WHERE id = ?", (pid,))
+                    scrubbed_any = True
+                    continue
                 c_nm = sanitize_public_text(nm)
                 c_ds = sanitize_public_text(ds)
                 c_ins = sanitize_public_text(ins)
@@ -257,8 +270,8 @@ async def init_db():
                 await db.commit()
                 from cloud_backup import schedule_cloud_backup
                 schedule_cloud_backup(reason="white_label_scrub", urgent=True)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning(f"Startup product sweep warning: {e}")
         
         await db.commit()
 
@@ -593,6 +606,8 @@ async def sync_provider_catalog(
     now = datetime.now().isoformat()
 
     async with get_db() as db:
+        # Ensure foreign keys are off before any writes in sync loop so excluded cleanup never blocks
+        await db.execute("PRAGMA foreign_keys = OFF;")
         if live_balance is not None:
             await db.execute(
                 "UPDATE providers SET balance = ?, last_sync_at = ?, updated_at = ? WHERE id = ?",
@@ -604,12 +619,16 @@ async def sync_provider_catalog(
                 (now, now, provider_id)
             )
 
-        # Load excluded product IDs
+        # Load excluded product IDs AND excluded names (so deleted items NEVER return on sync!)
         c_ex = await db.execute(
-            "SELECT provider_product_id FROM excluded_provider_products WHERE provider_id = ?",
+            "SELECT provider_product_id, product_name FROM excluded_provider_products WHERE provider_id = ?",
             (provider_id,)
         )
-        excluded_ids = {str(r[0]) for r in await c_ex.fetchall()}
+        ex_rows = await c_ex.fetchall()
+        excluded_ids = {str(r[0]) for r in ex_rows if r[0]}
+        excluded_names = {str(r[1]).strip().lower() for r in ex_rows if r[1]}
+        # Always ignore supplier dummy/test items
+        excluded_names.update({"api orders test", "api test", "test api order"})
 
         # Load existing products linked to this provider
         c_cur = await db.execute(
@@ -626,8 +645,13 @@ async def sync_provider_catalog(
                 continue
             seen_live_ids.add(pid_str)
 
-            if pid_str in excluded_ids:
+            item_name_low = str(item.get("name") or "").strip().lower()
+            if pid_str in excluded_ids or item_name_low in excluded_names or "api orders test" in item_name_low:
                 skipped_excluded += 1
+                # If an excluded item still lingers in products table, clean it up automatically
+                if pid_str in existing_map:
+                    await db.execute("PRAGMA foreign_keys = OFF;")
+                    await db.execute("DELETE FROM products WHERE id = ?", (existing_map[pid_str]["id"],))
                 continue
 
             wholesale = float(item.get("price") or 0.0)
@@ -889,20 +913,34 @@ async def set_product_image(product_id: int, image_url: str):
 
 async def delete_product(product_id: int):
     async with get_db() as db:
+        await db.execute("PRAGMA foreign_keys = OFF;")
         cursor = await db.execute(
             "SELECT name, fulfillment_type, provider_id, provider_product_id FROM products WHERE id = ?",
             (product_id,)
         )
         row = await cursor.fetchone()
-        if row and row[1] == "API" and row[2] and row[3]:
-            await db.execute("""
-                INSERT OR IGNORE INTO excluded_provider_products (provider_id, provider_product_id, product_name)
-                VALUES (?, ?, ?)
-            """, (row[2], str(row[3]), row[0] or ""))
+        if row:
+            nm, ftype, prov_id, prov_pid = row[0] or "", row[1] or "", row[2], row[3]
+            if ftype == "API" and prov_id and prov_pid:
+                await db.execute("""
+                    INSERT OR IGNORE INTO excluded_provider_products (provider_id, provider_product_id, product_name)
+                    VALUES (?, ?, ?)
+                """, (prov_id, str(prov_pid), nm))
+                # Also remove any duplicate synced rows for the exact same provider_product_id
+                await db.execute(
+                    "DELETE FROM products WHERE provider_id = ? AND provider_product_id = ?",
+                    (prov_id, str(prov_pid))
+                )
+        await db.execute("DELETE FROM stock_items WHERE product_id = ?", (product_id,))
         await db.execute("DELETE FROM products WHERE id = ?", (product_id,))
         await db.commit()
-    from cloud_backup import schedule_cloud_backup
-    schedule_cloud_backup(reason="product_delete", urgent=True)
+    try:
+        from cloud_backup import sync_backup_to_cloud, schedule_cloud_backup
+        import asyncio as _asyncio
+        schedule_cloud_backup(reason="product_delete", urgent=True)
+        _asyncio.create_task(sync_backup_to_cloud(force=True, reason="product_delete"))
+    except Exception:
+        pass
 
 # --- Stock Functions ---
 async def add_stock_items(product_id: int, items_list: list[str]):
