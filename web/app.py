@@ -36,6 +36,9 @@ from database import (
     pop_available_stock,
     fulfill_order_and_get_stock,
     delete_stock_item,
+    create_order,
+    submit_order_tx_id,
+    is_txid_used,
     complete_order,
     cancel_order,
     get_setting,
@@ -70,7 +73,12 @@ from reseller_api import (
     get_sample_provider_products
 )
 from web.auth import create_session_token, get_current_admin, COOKIE_NAME
-from bot.bot_instance import get_bot, send_user_notification
+from bot.bot_instance import get_bot, send_user_notification, notify_admin
+from web.storefront import (
+    STORE_CATEGORIES,
+    HERO_SHOWCASE_BRANDS,
+    enrich_store_product
+)
 
 web_app = FastAPI(title="Foxzen Bot Web Admin")
 
@@ -132,9 +140,268 @@ async def logout():
     response.delete_cookie(COOKIE_NAME)
     return response
 
-# --- Protected Admin Routes ---
+# --- Public Qamify-Style Foxzen Digital Storefront ---
+async def _load_store_context() -> dict:
+    """Loads sanitized live products, sold counts, support link, and live ticker for the public shop."""
+    raw_products = await get_products(active_only=True)
+    sold_map = {}
+    total_completed = 0
+    try:
+        async with get_db() as db:
+            cur = await db.execute(
+                "SELECT product_id, COALESCE(SUM(COALESCE(quantity, 1)), 0) FROM orders WHERE status = 'COMPLETED' GROUP BY product_id"
+            )
+            for pid, cnt in await cur.fetchall():
+                if pid is not None:
+                    sold_map[int(pid)] = int(cnt or 0)
+            c2 = await db.execute("SELECT COALESCE(SUM(COALESCE(quantity, 1)), 0) FROM orders WHERE status = 'COMPLETED'")
+            total_completed = int((await c2.fetchone())[0] or 0)
+    except Exception:
+        pass
+
+    enriched = [enrich_store_product(p, sold_map=sold_map) for p in raw_products]
+    in_stock_list = [p for p in enriched if p["in_stock"] > 0]
+
+    support_raw = (await get_setting("support_link", "@foxzen_Digital") or "@foxzen_Digital").strip()
+    if support_raw.lower() in ("", "@admin"):
+        support_raw = "@foxzen_Digital"
+    support_url = support_raw if support_raw.startswith("http") else f"https://t.me/{support_raw.lstrip('@')}"
+    support_handle = support_raw if support_raw.startswith("@") else f"@{support_raw.split('/')[-1]}"
+
+    # Build ticker items from top in-stock items
+    ticker_source = in_stock_list[:8] if in_stock_list else enriched[:6]
+    ticker_items = [
+        {
+            "id": p["id"],
+            "name": p["name"],
+            "mono": p["mono"],
+            "tile_bg": p["tile_bg"],
+            "tile_fg": p["tile_fg"],
+        }
+        for p in ticker_source
+    ]
+
+    return {
+        "products": enriched,
+        "in_stock_products": in_stock_list,
+        "total_completed": total_completed,
+        "support_handle": support_handle,
+        "support_url": support_url,
+        "ticker_items": ticker_items,
+    }
+
 @web_app.get("/", response_class=HTMLResponse)
-async def root(admin: str = Depends(get_current_admin)):
+async def public_storefront_home(request: Request, cat: str = "all"):
+    ctx = await _load_store_context()
+    products = ctx["products"]
+    in_stock = ctx["in_stock_products"]
+
+    cat_counts = {}
+    for p in products:
+        cat_counts[p["category_slug"]] = cat_counts.get(p["category_slug"], 0) + 1
+
+    categories = [{**c, "count": cat_counts.get(c["slug"], 0)} for c in STORE_CATEGORIES]
+    total_orders = ctx["total_completed"]
+    orders_display = f"{total_orders:,}" if total_orders > 0 else "24/7"
+
+    return templates.TemplateResponse(request=request, name="store_home.html", context={
+        "store_page": "home",
+        "products": products,
+        "categories": categories,
+        "selected_cat": cat if cat in cat_counts else "all",
+        "hero_brands": HERO_SHOWCASE_BRANDS,
+        "store_stats": {
+            "total_products": len(products),
+            "in_stock_products": len(in_stock),
+            "total_orders_display": orders_display,
+        },
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.get("/product/{product_id}", response_class=HTMLResponse)
+async def public_storefront_product(request: Request, product_id: int):
+    ctx = await _load_store_context()
+    match = next((p for p in ctx["products"] if p["id"] == product_id), None)
+    if not match:
+        return RedirectResponse(url="/#products", status_code=status.HTTP_303_SEE_OTHER)
+
+    related = [
+        p for p in ctx["in_stock_products"]
+        if p["id"] != product_id and p["category_slug"] == match["category_slug"]
+    ][:4]
+    if len(related) < 4:
+        extra = [
+            p for p in ctx["in_stock_products"]
+            if p["id"] != product_id and p["id"] not in {r["id"] for r in related}
+        ][: 4 - len(related)]
+        related.extend(extra)
+
+    return templates.TemplateResponse(request=request, name="store_product.html", context={
+        "store_page": "product",
+        "product": match,
+        "related_products": related,
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.get("/checkout/{product_id}", response_class=HTMLResponse)
+async def public_storefront_checkout_page(request: Request, product_id: int, qty: int = 1, error: str = None):
+    ctx = await _load_store_context()
+    match = next((p for p in ctx["products"] if p["id"] == product_id), None)
+    if not match or match["in_stock"] <= 0:
+        return RedirectResponse(url=f"/product/{product_id}" if match else "/#products", status_code=status.HTTP_303_SEE_OTHER)
+
+    max_q = 100 if match["unlimited"] else match["in_stock"]
+    safe_qty = max(1, min(max_q, int(qty or 1)))
+    total_amount = round(match["price"] * safe_qty, 2)
+    binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+
+    return templates.TemplateResponse(request=request, name="store_checkout.html", context={
+        "store_page": "checkout",
+        "product": match,
+        "qty": safe_qty,
+        "total_amount": total_amount,
+        "binance_pay_id": binance_pay_id,
+        "error_msg": error,
+        "delivered": None,
+        "pending_order": None,
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.post("/checkout/{product_id}", response_class=HTMLResponse)
+async def public_storefront_checkout_submit(
+    request: Request,
+    product_id: int,
+    qty: int = Form(1),
+    binance_tx_id: str = Form(...),
+    telegram_id: str = Form("")
+):
+    ctx = await _load_store_context()
+    match = next((p for p in ctx["products"] if p["id"] == product_id), None)
+    if not match or match["in_stock"] <= 0:
+        return RedirectResponse(url="/#products", status_code=status.HTTP_303_SEE_OTHER)
+
+    max_q = 100 if match["unlimited"] else match["in_stock"]
+    safe_qty = max(1, min(max_q, int(qty or 1)))
+    total_amount = round(match["price"] * safe_qty, 2)
+    binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+    clean_tx = binance_tx_id.strip()
+
+    def _render(error_msg=None, delivered=None, pending_order=None):
+        return templates.TemplateResponse(request=request, name="store_checkout.html", context={
+            "store_page": "checkout",
+            "product": match,
+            "qty": safe_qty,
+            "total_amount": total_amount,
+            "binance_pay_id": binance_pay_id,
+            "error_msg": error_msg,
+            "delivered": delivered,
+            "pending_order": pending_order,
+            "support_handle": ctx["support_handle"],
+            "support_url": ctx["support_url"],
+            "ticker_items": ctx["ticker_items"],
+        })
+
+    if len(clean_tx) < 5:
+        return _render(error_msg="Please enter a valid Binance Pay Transaction ID.")
+
+    if await is_txid_used(clean_tx):
+        return _render(error_msg="This Binance Transaction ID has already been used for another order.")
+
+    buyer_tg_id = int(telegram_id.strip()) if telegram_id.strip().isdigit() else 0
+    order_id = f"WEB-{uuid.uuid4().hex[:6].upper()}"
+    prod_display = f"{match['name']} (x{safe_qty})" if safe_qty > 1 else match["name"]
+
+    await create_order(
+        order_id=order_id,
+        telegram_id=buyer_tg_id,
+        product_id=product_id,
+        product_name=prod_display,
+        amount=total_amount,
+        quantity=safe_qty
+    )
+    await submit_order_tx_id(order_id, clean_tx)
+
+    api_key = await get_setting("binance_api_key")
+    api_secret = await get_setting("binance_api_secret")
+    verification = None
+    if api_key and api_secret:
+        verification = await verify_binance_pay_transaction(
+            api_key=api_key,
+            api_secret=api_secret,
+            submitted_tx_id=clean_tx,
+            expected_amount=total_amount,
+            expected_currency="USDT"
+        )
+
+    if verification and verification.get("verified") is True:
+        fulfil_res = await fulfill_order_and_get_stock(order_id)
+        if fulfil_res.get("success"):
+            creds = fulfil_res["delivered_data"]
+            await complete_order(order_id, delivered_data=creds)
+            if buyer_tg_id > 0:
+                import html as _html
+                from bot.keyboards import delivery_success_keyboard
+                instr_block = (
+                    f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(match['instructions'])}</blockquote>"
+                    if match["instructions"] else ""
+                )
+                try:
+                    await send_user_notification(
+                        buyer_tg_id,
+                        f"🎉 <b>Website Order Delivered!</b>\n\n"
+                        f"Order ID: <b>#{order_id}</b>\n"
+                        f"Product: <b>{_html.escape(prod_display)}</b>\n\n"
+                        f"🔑 <b>Your Login Details / Credentials:</b>\n"
+                        f"<code>{_html.escape(str(creds))}</code>{instr_block}",
+                        reply_markup=delivery_success_keyboard(order_id, credentials=creds, instructions=match["instructions"])
+                    )
+                except Exception:
+                    pass
+            try:
+                await notify_admin(
+                    f"🌐⚡ <b>Website Order Auto-Delivered!</b>\n\n"
+                    f"📦 Order: <code>#{order_id}</code>\n"
+                    f"🛍️ Product: <b>{prod_display}</b>\n"
+                    f"💵 Paid: <b>${total_amount:.2f} USDT</b> (Binance Pay)\n"
+                    f"🧾 TxID: <code>{clean_tx}</code>"
+                )
+            except Exception:
+                pass
+            return _render(delivered={"order_id": order_id, "credentials": creds})
+
+    # Not immediately auto-verified -> notify admin for manual review
+    try:
+        await notify_admin(
+            f"🌐🔔 <b>New Website Order Pending Verification!</b>\n\n"
+            f"📦 Order: <code>#{order_id}</code>\n"
+            f"🛍️ Product: <b>{prod_display}</b> (${total_amount:.2f} USDT)\n"
+            f"🧾 Binance TxID: <code>{clean_tx}</code>\n"
+            f"👤 Telegram ID: <code>{buyer_tg_id or 'Web Guest'}</code>\n"
+            f"👉 Review &amp; approve in Web Dashboard ➔ /orders"
+        )
+    except Exception:
+        pass
+    note = (verification or {}).get("error") or "Binance Pay records can take 1–3 minutes to confirm."
+    return _render(pending_order={"order_id": order_id, "tx_id": clean_tx, "note": note})
+
+@web_app.get("/api/store/products")
+async def public_store_products_json():
+    ctx = await _load_store_context()
+    return JSONResponse(content={
+        "ok": True,
+        "count": len(ctx["in_stock_products"]),
+        "products": ctx["in_stock_products"]
+    })
+
+# --- Protected Admin Routes ---
+@web_app.get("/admin", response_class=HTMLResponse)
+async def admin_shortcut(admin: str = Depends(get_current_admin)):
     return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
 
 @web_app.get("/dashboard", response_class=HTMLResponse)

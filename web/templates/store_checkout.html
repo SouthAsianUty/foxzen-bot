@@ -1,0 +1,209 @@
+{% extends "store_base.html" %}
+
+{% block title %}Checkout: {{ product.name }} — Foxzen Digital{% endblock %}
+
+{% block content %}
+<section class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 pb-14">
+    <nav class="flex items-center gap-2 text-xs text-slate-500 mb-6">
+        <a href="/" class="hover:text-[#0F172A]">Home</a>
+        <i class="fa-solid fa-chevron-right text-[9px] text-slate-300"></i>
+        <a href="/product/{{ product.id }}" class="hover:text-[#0F172A]">{{ product.name }}</a>
+        <i class="fa-solid fa-chevron-right text-[9px] text-slate-300"></i>
+        <span class="text-[#0F172A] font-semibold">Checkout</span>
+    </nav>
+
+    {% if delivered %}
+    <!-- Instant Delivery Success Screen (with Separate Copy Login Details + Copy Instructions!) -->
+    <div class="bg-white border border-emerald-200 rounded-3xl p-6 sm:p-8 shadow-xl shadow-emerald-900/5 space-y-6">
+        <div class="flex items-center gap-3.5">
+            <div class="w-12 h-12 rounded-2xl bg-emerald-100 text-emerald-700 flex items-center justify-center text-xl">
+                <i class="fa-solid fa-circle-check"></i>
+            </div>
+            <div>
+                <h1 class="text-xl sm:text-2xl font-extrabold text-[#0F172A]">Order Delivered!</h1>
+                <p class="text-xs sm:text-sm text-slate-500">Order <span class="mono font-bold text-[#0F172A]">#{{ delivered.order_id }}</span> · {{ product.name }} ({{ qty }}x)</p>
+            </div>
+        </div>
+
+        <div class="space-y-2">
+            <div class="flex items-center justify-between">
+                <label class="text-xs font-bold uppercase tracking-wider text-slate-500">🔑 Your Login Details / Credentials</label>
+                <button type="button" onclick="copyTextValue('deliveredCredsBox', this)"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold transition">
+                    <i class="fa-regular fa-copy"></i>
+                    <span>Copy Login Details</span>
+                </button>
+            </div>
+            <pre id="deliveredCredsBox" class="p-4 rounded-2xl bg-[#0F172A] text-emerald-300 text-xs sm:text-sm mono overflow-x-auto whitespace-pre-wrap">{{ delivered.credentials }}</pre>
+        </div>
+
+        {% if product.instructions %}
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+            <div class="flex items-center justify-between">
+                <label class="text-xs font-bold uppercase tracking-wider text-slate-500">📋 Instructions</label>
+                <button type="button" onclick="copyTextValue('deliveredInstrBox', this)"
+                    class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-[#0F172A] border border-slate-200 text-xs font-semibold transition">
+                    <i class="fa-regular fa-copy"></i>
+                    <span>Copy Instructions</span>
+                </button>
+            </div>
+            <pre id="deliveredInstrBox" class="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200 text-slate-700 text-xs sm:text-sm whitespace-pre-wrap font-sans">{{ product.instructions }}</pre>
+        </div>
+        {% endif %}
+
+        <div class="pt-3 flex flex-wrap gap-3">
+            <a href="/#products" class="px-5 py-2.5 rounded-full bg-[#0F172A] text-white text-xs font-bold">Continue Shopping</a>
+            <a href="https://t.me/foxzen_bot" target="_blank" class="px-5 py-2.5 rounded-full bg-white border border-slate-200 text-[#0F172A] text-xs font-bold">Open @foxzen_bot</a>
+        </div>
+    </div>
+
+    {% elif pending_order %}
+    <div class="bg-white border border-amber-200 rounded-3xl p-6 sm:p-8 shadow-lg space-y-4">
+        <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center text-lg">
+                <i class="fa-solid fa-clock"></i>
+            </div>
+            <div>
+                <h1 class="text-xl font-extrabold text-[#0F172A]">Payment Submitted for Verification</h1>
+                <p class="text-xs text-slate-500">Order <span class="mono font-bold">#{{ pending_order.order_id }}</span> · TxID <span class="mono">{{ pending_order.tx_id }}</span></p>
+            </div>
+        </div>
+        <p class="text-sm text-slate-600 leading-relaxed">
+            {{ pending_order.note }} Your order has been logged for our team and will be dispatched immediately once Binance Pay confirms.
+        </p>
+        <div class="flex flex-wrap gap-3 pt-2">
+            <a href="{{ support_url }}" target="_blank" class="px-5 py-2.5 rounded-full bg-[#0F172A] text-white text-xs font-bold">Contact Support ({{ support_handle }})</a>
+            <a href="/" class="px-5 py-2.5 rounded-full bg-white border border-slate-200 text-[#0F172A] text-xs font-bold">Back to Store</a>
+        </div>
+    </div>
+
+    {% else %}
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+        <!-- Left: Payment Methods -->
+        <div class="lg:col-span-7 space-y-5">
+            <h1 class="text-2xl font-extrabold text-[#0F172A]">Complete your order</h1>
+
+            {% if error_msg %}
+            <div class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium flex items-center gap-2.5">
+                <i class="fa-solid fa-circle-exclamation"></i>
+                <span>{{ error_msg }}</span>
+            </div>
+            {% endif %}
+
+            <!-- Option 1: Fastest 1-Tap Checkout via @foxzen_bot Wallet -->
+            <div class="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-5 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-xl bg-sky-100 text-sky-600 flex items-center justify-center">
+                            <i class="fa-brands fa-telegram"></i>
+                        </span>
+                        <div>
+                            <h2 class="text-sm font-bold text-[#0F172A]">Instant Checkout via @foxzen_bot</h2>
+                            <p class="text-xs text-slate-500">Use your existing Foxzen Wallet balance or Binance Pay in 1 tap</p>
+                        </div>
+                    </div>
+                    <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">Fastest</span>
+                </div>
+                <a href="https://t.me/foxzen_bot?start=buy_{{ product.id }}_{{ qty }}" target="_blank"
+                   class="w-full py-3 px-5 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition">
+                    <i class="fa-brands fa-telegram"></i>
+                    <span>Pay ${{ "%.2f"|format(total_amount) }} in @foxzen_bot</span>
+                </a>
+            </div>
+
+            <!-- Option 2: Direct Website Binance Pay Auto-Verification -->
+            <form action="/checkout/{{ product.id }}" method="POST" class="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+                <input type="hidden" name="qty" value="{{ qty }}">
+
+                <div class="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+                    <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-extrabold text-sm">B</span>
+                    <div>
+                        <h2 class="text-sm font-bold text-[#0F172A]">Pay Directly with Binance Pay (USDT)</h2>
+                        <p class="text-xs text-slate-500">Transfer exact USDT &amp; submit Transaction ID for instant auto-delivery</p>
+                    </div>
+                </div>
+
+                <div class="p-4 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-2 text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-slate-600 font-medium">Binance Pay ID:</span>
+                        <div class="flex items-center gap-2">
+                            <span id="binancePayIdVal" class="mono font-extrabold text-sm text-[#0F172A]">{{ binance_pay_id }}</span>
+                            <button type="button" onclick="copyTextValue('binancePayIdVal', this)"
+                                class="px-2.5 py-1 rounded-full bg-white border border-amber-300 text-amber-800 font-bold text-[11px] hover:bg-amber-100 transition">
+                                Copy ID
+                            </button>
+                        </div>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-600 font-medium">Exact Amount to Send:</span>
+                        <span class="mono font-extrabold text-sm text-emerald-700">${{ "%.2f"|format(total_amount) }} USDT</span>
+                    </div>
+                </div>
+
+                <div class="space-y-3">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Binance Pay Order / Transaction ID (TxID) <span class="text-rose-500">*</span></label>
+                        <input type="text" name="binance_tx_id" required placeholder="Paste your Binance Pay Order ID here..."
+                            class="w-full px-3.5 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm mono text-[#0F172A] focus:outline-none focus:bg-white focus:border-slate-400">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">Your Telegram User ID (Optional — also sends copy to @foxzen_bot)</label>
+                        <input type="text" name="telegram_id" placeholder="e.g. 6443134339 (leave blank for on-screen delivery only)"
+                            class="w-full px-3.5 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm mono text-[#0F172A] focus:outline-none focus:bg-white focus:border-slate-400">
+                    </div>
+                </div>
+
+                <button type="submit" class="w-full py-3 px-5 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold shadow-sm transition">
+                    Verify Payment &amp; Deliver Instantly
+                </button>
+            </form>
+        </div>
+
+        <!-- Right: Order Summary Card -->
+        <aside class="lg:col-span-5">
+            <div class="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-6 space-y-4">
+                <h3 class="text-sm font-extrabold uppercase tracking-wider text-slate-500">Order Summary</h3>
+                <div class="flex items-center gap-3.5 pb-4 border-b border-slate-200">
+                    <div class="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0"
+                         style="background: {{ product.tile_bg }}; color: {{ product.tile_fg }};">
+                        {{ product.mono }}
+                    </div>
+                    <div class="min-w-0">
+                        <p class="text-sm font-bold text-[#0F172A] truncate">{{ product.name }}</p>
+                        <p class="text-xs text-slate-500">{{ product.type_label }} · {{ product.warranty }}</p>
+                    </div>
+                </div>
+                <div class="space-y-2 text-sm">
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Unit price</span>
+                        <span class="mono font-semibold text-[#0F172A]">${{ "%.2f"|format(product.price) }}</span>
+                    </div>
+                    <div class="flex justify-between">
+                        <span class="text-slate-500">Quantity</span>
+                        <span class="mono font-semibold text-[#0F172A]">{{ qty }}x</span>
+                    </div>
+                    <div class="flex justify-between pt-3 border-t border-slate-200 text-base font-extrabold text-[#0F172A]">
+                        <span>Total payable</span>
+                        <span class="mono">${{ "%.2f"|format(total_amount) }} USDT</span>
+                    </div>
+                </div>
+            </div>
+        </aside>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    function copyTextValue(elId, btn) {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        navigator.clipboard.writeText(el.textContent.trim()).then(() => {
+            const old = btn.innerHTML;
+            btn.innerHTML = '<i class="fa-solid fa-check"></i> <span>Copied!</span>';
+            setTimeout(() => { btn.innerHTML = old; }, 1800);
+        });
+    }
+</script>
+{% endblock %}

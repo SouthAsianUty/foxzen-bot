@@ -23,6 +23,7 @@ QAMIFY_MARKUP_PERCENT = float(os.getenv("QAMIFY_MARKUP_PERCENT", "25.0"))
 
 WEB_HOST = os.getenv("WEB_HOST", "0.0.0.0")
 WEB_PORT = int(os.getenv("PORT", os.getenv("WEB_PORT", "8000")))
+SITE_URL = os.getenv("SITE_URL", "https://foxzen.up.railway.app").strip().rstrip("/")
 SECRET_KEY = os.getenv("SECRET_KEY", "foxzen_default_secret_key_change_me")
 ADMIN_USERNAME = os.getenv("ADMIN_USERNAME", "admin")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")

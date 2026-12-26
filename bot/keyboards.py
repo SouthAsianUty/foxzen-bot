@@ -12,7 +12,9 @@ def main_reply_keyboard():
 def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", channel_url: str = None, website_url: str = None, trials_url: str = None, include_top_links: bool = True):
     """Sleek colourful Qamify-style start menu matching user uploaded screenshot"""
     target_channel = channel_url or trials_url or "https://t.me/Foxzenreseller"
-    site_url = website_url or "https://foxzen.co"
+    site_url = (website_url or "https://foxzen.up.railway.app").strip()
+    if site_url in ("", "https://foxzen.co", "http://foxzen.co"):
+        site_url = "https://foxzen.up.railway.app"
     ref_link = f"https://t.me/{bot_username}?start=ref_{user_id}" if user_id else f"https://t.me/{bot_username}"
     
     keyboard = []
@@ -20,7 +22,7 @@ def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", chan
         # Fallback top row when inline RichBlockButtons aren't embedded inside the message
         keyboard.append([
             InlineKeyboardButton(text="📋 Copy invite link", copy_text=CopyTextButton(text=ref_link)),
-            InlineKeyboardButton(text="🌐 Open Foxzen.co", url=site_url)
+            InlineKeyboardButton(text="🌐 Open Foxzen Store", url=site_url)
         ])
     keyboard.extend([
         # Full width Green button: [ 🛍️ BUY ON WEBSITE ↗ ]

@@ -391,7 +391,7 @@ def build_welcome_rich_blocks(
                 "copy_text": {"text": ref_link}
             },
             {
-                "text": "🌐 Open Foxzen.co",
+                "text": "🌐 Open Foxzen Store",
                 "url": website_link,
                 "style": "success"
             }
@@ -651,9 +651,12 @@ async def send_product_rich_card(
 
 async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str):
     """Sends the native Qamify-style Rich Message welcome card with bordered table & banner."""
+    from config import SITE_URL
     profile = await get_user_profile(user_id)
     channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
-    website_link = await get_setting("website_url", "https://foxzen.co") or "https://foxzen.co"
+    website_link = (await get_setting("website_url", SITE_URL) or SITE_URL).strip()
+    if website_link in ("", "https://foxzen.co", "http://foxzen.co"):
+        website_link = SITE_URL
     banner = await get_welcome_banner()
 
     rich_kb = main_inline_menu(
@@ -709,22 +712,56 @@ async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str
             logger.warning(f"Fallback send_photo failed: {e}")
     await bot.send_message(chat_id=chat_id, text=welcome_text, reply_markup=fallback_kb, parse_mode="HTML")
 
-# --- /start Command (with Referral support) ---
+# --- /start Command (with Referral + Website Product Deep-Link support) ---
 @router.message(CommandStart())
 async def handle_start(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
     
-    # Check referral code in /start ref_123456
+    # Check referral code (/start ref_123456) or website product deep-link (/start buy_<id> or /start buy_<id>_<qty>)
     referred_by = None
+    buy_pid = None
+    buy_qty = None
     args = message.text.split()
-    if len(args) > 1 and args[1].startswith("ref_"):
-        try:
-            referred_by = int(args[1].replace("ref_", ""))
-        except ValueError:
-            referred_by = None
+    if len(args) > 1:
+        payload = args[1].strip()
+        if payload.startswith("ref_"):
+            try:
+                referred_by = int(payload.replace("ref_", ""))
+            except ValueError:
+                referred_by = None
+        elif payload.startswith("buy_"):
+            parts = payload.replace("buy_", "", 1).split("_")
+            try:
+                buy_pid = int(parts[0])
+                if len(parts) > 1:
+                    buy_qty = max(1, int(parts[1]))
+            except ValueError:
+                buy_pid = None
 
     await save_or_update_user(user.id, user.username, user.first_name, referred_by=referred_by)
+
+    # Website -> Bot deep-link: jump straight to the selected product or checkout!
+    if buy_pid:
+        p = await get_product(buy_pid)
+        if p and int(p.get("in_stock", 0)) > 0:
+            if buy_qty is not None:
+                in_stock = int(p.get("in_stock", 0))
+                safe_qty = max(1, min(in_stock, buy_qty))
+                text = render_payment_prompt_text(p, safe_qty)
+                kb = payment_selection_keyboard(p, safe_qty)
+                await message.answer(text, reply_markup=kb)
+                return
+            else:
+                kb = product_detail_keyboard(p, back_callback="nav_products")
+                banner = await resolve_product_banner(p)
+                local_file = banner if (isinstance(banner, str) and os.path.exists(banner)) else None
+                banner_media = "attach://banner_img" if local_file else banner
+                blocks = build_product_rich_blocks(p, banner_media=banner_media)
+                if await _call_send_rich_message(message.bot.token, message.chat.id, blocks, kb, local_file_path=local_file):
+                    return
+                await message.answer(format_qamify_product_caption(p)[:980], reply_markup=kb)
+                return
     
     bot_info = await message.bot.get_me()
     bot_username = bot_info.username or BOT_USERNAME

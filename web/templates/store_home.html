@@ -1,0 +1,434 @@
+{% extends "store_base.html" %}
+
+{% block title %}Foxzen Digital — Premium AI &amp; Software Subscriptions{% endblock %}
+
+{% block content %}
+<!-- 1. Hero Section (Qamify-style 2-Column + Floating 4-Stat Highlights Bar) -->
+<section class="fx-hero-bg border-b border-slate-200/80">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+            <!-- Left Column -->
+            <div class="lg:col-span-7 space-y-6">
+                <div class="flex flex-wrap items-center gap-3">
+                    <span class="inline-flex items-center px-3.5 py-1 rounded-full bg-white border border-slate-200 text-xs font-semibold text-slate-700 shadow-xs">
+                        Premium AI &amp; software subscriptions
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
+                        <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                        <span>Instant delivery</span>
+                    </span>
+                </div>
+
+                <h1 class="text-4xl sm:text-5xl lg:text-[3.4rem] font-extrabold tracking-tight text-[#0F172A] leading-[1.08]">
+                    Smart Tools for<br>
+                    <span class="bg-gradient-to-r from-[#0F172A] via-slate-800 to-orange-600 bg-clip-text text-transparent">Your Digital Life</span>
+                </h1>
+
+                <p class="text-base sm:text-lg text-slate-500 max-w-xl leading-relaxed">
+                    Instant access to the best digital products, designed to make your work, creativity, and productivity seamless.
+                </p>
+
+                <div class="flex flex-wrap items-center gap-3 pt-1">
+                    <a href="#products" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-semibold shadow-md shadow-slate-900/15 transition">
+                        <span>Explore products</span>
+                        <i class="fa-solid fa-arrow-down text-xs"></i>
+                    </a>
+                    <a href="https://t.me/foxzen_bot" target="_blank" class="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-white hover:bg-slate-50 text-[#0F172A] border border-slate-200 text-sm font-semibold shadow-xs transition">
+                        <i class="fa-brands fa-telegram text-sky-500"></i>
+                        <span>Buy on @foxzen_bot</span>
+                    </a>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs sm:text-sm font-medium text-slate-600">
+                    <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-check text-emerald-500"></i> Instant delivery</span>
+                    <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-check text-emerald-500"></i> Secure crypto payments</span>
+                    <span class="inline-flex items-center gap-1.5"><i class="fa-solid fa-check text-emerald-500"></i> Support on Telegram</span>
+                </div>
+            </div>
+
+            <!-- Right Column: Interactive Product Showcase -->
+            <div class="lg:col-span-5 flex flex-col items-center">
+                <div class="relative w-full max-w-sm">
+                    <div class="absolute -inset-4 bg-gradient-to-tr from-emerald-400/15 via-orange-400/15 to-sky-400/15 rounded-3xl blur-2xl pointer-events-none"></div>
+                    <div onclick="filterByShowcaseBrand()" id="showcaseCard"
+                         class="relative cursor-pointer bg-white border border-slate-200/90 rounded-3xl p-8 shadow-xl shadow-slate-900/5 flex flex-col items-center justify-center text-center transition hover:scale-[1.01]">
+                        <div id="showcaseIcon" class="w-24 h-24 rounded-3xl flex items-center justify-center font-extrabold text-3xl tracking-tight shadow-sm mb-5 transition-all"
+                             style="background: #ECFDF5; color: #047857;">
+                            GPT
+                        </div>
+                        <span id="showcasePill" class="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#0F172A] text-white text-xs font-bold tracking-wide shadow-sm">
+                            ChatGPT Plus
+                        </span>
+                        <span id="showcaseTag" class="mt-2.5 text-xs font-medium text-slate-400">
+                            Tap to browse live plans →
+                        </span>
+                    </div>
+                </div>
+
+                <!-- Brand Switcher Row (Qamify-style 12 app icons) -->
+                <div class="mt-5 flex flex-wrap justify-center gap-2 max-w-md">
+                    {% for b in hero_brands %}
+                    <button type="button"
+                            onclick="selectShowcaseBrand({{ loop.index0 }})"
+                            id="heroBrandBtn_{{ loop.index0 }}"
+                            title="{{ b.name }}"
+                            class="w-10 h-10 rounded-xl border text-[11px] font-extrabold flex items-center justify-center transition shadow-2xs {% if loop.first %}border-emerald-500 ring-2 ring-emerald-500/20 scale-105{% else %}border-slate-200 hover:border-slate-300 bg-white{% endif %}"
+                            style="background: {{ b.bg }}; color: {{ b.fg }};">
+                        {{ b.mono }}
+                    </button>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Floating 4-Column Store Highlights Bar -->
+        <div class="mt-10 lg:mt-12 bg-white border border-slate-200 rounded-2xl shadow-lg shadow-slate-900/[0.04] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-100">
+            <div class="p-5 flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl bg-slate-100 text-slate-700 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-table-cells-large text-sm"></i>
+                </div>
+                <div>
+                    <p class="text-xl font-extrabold text-[#0F172A] tnum">{{ store_stats.total_products }}</p>
+                    <p class="text-xs text-slate-500">Products, <span class="text-emerald-600 font-semibold">{{ store_stats.in_stock_products }} in stock</span></p>
+                </div>
+            </div>
+
+            <div class="p-5 flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl bg-pink-50 text-pink-600 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-bag-shopping text-sm"></i>
+                </div>
+                <div>
+                    <p class="text-xl font-extrabold text-[#0F172A] tnum">{{ store_stats.total_orders_display }}</p>
+                    <p class="text-xs text-slate-500">Verified deliveries</p>
+                </div>
+            </div>
+
+            <div class="p-5 flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                    <i class="fa-solid fa-bolt text-sm"></i>
+                </div>
+                <div>
+                    <p class="text-xl font-extrabold text-[#0F172A]">Instant</p>
+                    <p class="text-xs text-slate-500">Delivered the moment you pay</p>
+                </div>
+            </div>
+
+            <div class="p-5 flex items-center gap-3.5">
+                <div class="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
+                    <i class="fa-brands fa-telegram text-base"></i>
+                </div>
+                <div>
+                    <p class="text-xl font-extrabold text-[#0F172A]">Live support</p>
+                    <p class="text-xs text-slate-500">Website &amp; @foxzen_bot</p>
+                </div>
+            </div>
+        </div>
+    </div>
+</section>
+
+<!-- 2. Live Product Catalog Section (#products) -->
+<section id="products" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-12 pb-6">
+    <!-- Section Header -->
+    <div class="mb-6 space-y-1.5">
+        <div class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-700">
+            <span class="pulse-dot"></span>
+            <span>Live stock, synced with @foxzen_bot</span>
+        </div>
+        <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A]">All products</h2>
+        <p class="text-sm sm:text-base text-slate-500">AI tools, design apps, streaming and VPN plans, delivered the moment you pay.</p>
+    </div>
+
+    <!-- Unified Filter & Search Card -->
+    <div class="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-sm space-y-4 mb-6">
+        <!-- Top Row: Search + Sort + In-Stock Toggle -->
+        <div class="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+            <div class="relative flex-1">
+                <i class="fa-solid fa-magnifying-glass text-slate-400 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="storeSearchInput" oninput="applyStoreFilters()"
+                    placeholder="Search products, plans or brands (e.g. ChatGPT, Claude, CapCut...)"
+                    class="w-full pl-9 pr-4 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm text-[#0F172A] placeholder-slate-400 focus:outline-none focus:bg-white focus:border-slate-400 transition">
+            </div>
+
+            <div class="flex items-center gap-2.5">
+                <select id="storeSortSelect" onchange="applyStoreFilters()"
+                    class="px-3.5 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm font-medium text-[#0F172A] focus:outline-none focus:border-slate-400 cursor-pointer">
+                    <option value="featured">Featured</option>
+                    <option value="price_asc">Price: low to high</option>
+                    <option value="price_desc">Price: high to low</option>
+                    <option value="name_asc">Name A–Z</option>
+                </select>
+
+                <label class="inline-flex items-center gap-2 px-3.5 py-2.5 bg-[#F8FAFC] border border-slate-200 rounded-xl text-sm font-medium text-[#0F172A] cursor-pointer select-none shrink-0">
+                    <input type="checkbox" id="inStockOnlyToggle" checked onchange="applyStoreFilters()" class="accent-[#0F172A] w-4 h-4 rounded cursor-pointer">
+                    <span>In stock</span>
+                </label>
+            </div>
+        </div>
+
+        <!-- Bottom Row: Category Pills with Live Counts -->
+        <div class="flex flex-wrap items-center gap-2 pt-1">
+            <button type="button" onclick="selectCategory('all')" data-cat-pill="all"
+                class="cat-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition bg-[#0F172A] text-white border-[#0F172A]">
+                <span>All</span>
+                <span class="opacity-75 tnum">{{ store_stats.total_products }}</span>
+            </button>
+
+            {% for cat in categories %}
+            {% if cat.count > 0 %}
+            <button type="button" onclick="selectCategory('{{ cat.slug }}')" data-cat-pill="{{ cat.slug }}"
+                class="cat-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition bg-white text-slate-700 border-slate-200 hover:border-slate-300">
+                <i class="fa-solid {{ cat.icon }} text-[11px]" style="color: {{ cat.color }};"></i>
+                <span>{{ cat.label }}</span>
+                <span class="text-slate-400 tnum">{{ cat.count }}</span>
+            </button>
+            {% endif %}
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Showing Count -->
+    <div class="flex items-center justify-between mb-4 text-xs text-slate-500">
+        <p id="showingCountText">Showing {{ products|length }} products</p>
+        <button type="button" id="resetFilterBtn" onclick="resetStoreFilters()" class="hidden text-xs font-semibold text-orange-600 hover:underline">
+            Clear filters
+        </button>
+    </div>
+
+    <!-- 3-Column Product Cards Grid (Exact Qamify Card Design) -->
+    <div id="productGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {% for p in products %}
+        <article class="product-card fx-card fx-card-hover p-5 flex flex-col justify-between"
+                 data-name="{{ p.name|lower }}"
+                 data-desc="{{ p.short_desc|lower }}"
+                 data-cat="{{ p.category_slug }}"
+                 data-brand="{{ p.brand_slug }}"
+                 data-price="{{ p.price }}"
+                 data-stock="{{ p.in_stock }}"
+                 data-idx="{{ loop.index0 }}">
+            <div>
+                <!-- Top Row: 48x48 Pastel Brand Icon + Stock Badge -->
+                <div class="flex items-start justify-between gap-3 mb-4">
+                    {% if p.web_image %}
+                    <img src="{{ p.web_image }}" alt="{{ p.name }}"
+                         class="w-12 h-12 rounded-xl object-cover border border-slate-200 shrink-0">
+                    {% else %}
+                    <div class="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-sm tracking-tight shrink-0 border border-black/[0.04]"
+                         style="background: {{ p.tile_bg }}; color: {{ p.tile_fg }};">
+                        {{ p.mono }}
+                    </div>
+                    {% endif %}
+
+                    {% if p.stock_state == 'in' %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200/70">
+                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                        <span>{{ p.stock_label }}</span>
+                    </span>
+                    {% elif p.stock_state == 'low' %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-700 border border-amber-200/70">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                        <span>{{ p.stock_label }}</span>
+                    </span>
+                    {% else %}
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-500 border border-slate-200">
+                        <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+                        <span>Sold out</span>
+                    </span>
+                    {% endif %}
+                </div>
+
+                <!-- Category Label -->
+                <p class="text-xs font-semibold mb-1" style="color: {{ p.category_color }};">
+                    {{ p.category_short }}
+                </p>
+
+                <!-- Product Title -->
+                <a href="/product/{{ p.id }}" class="block group">
+                    <h3 class="text-base font-bold text-[#0F172A] group-hover:text-orange-600 transition leading-snug mb-1.5">
+                        {{ p.name }}
+                    </h3>
+                </a>
+
+                <!-- 2-Line Muted Description -->
+                <p class="text-xs text-slate-500 leading-relaxed line-clamp-2 mb-4 min-h-[2.3rem]">
+                    {{ p.short_desc }}
+                </p>
+
+                <!-- Meta Row: Delivery + Stock/Sold -->
+                <div class="flex items-center gap-3 text-[11px] text-slate-500 font-medium mb-4">
+                    <span class="inline-flex items-center gap-1">
+                        <i class="fa-solid fa-bolt text-amber-500"></i>
+                        <span>{{ p.delivery_label }}</span>
+                    </span>
+                    <span class="text-slate-300">·</span>
+                    <span class="inline-flex items-center gap-1 tnum">
+                        <i class="fa-solid fa-box text-slate-400"></i>
+                        {% if p.unlimited %}
+                        <span>Unlimited</span>
+                        {% elif p.in_stock > 0 %}
+                        <span>{{ p.in_stock }} left</span>
+                        {% else %}
+                        <span>Restocking</span>
+                        {% endif %}
+                    </span>
+                    {% if p.sold_count > 0 %}
+                    <span class="text-slate-300">·</span>
+                    <span class="tnum">{{ p.sold_count }} sold</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- Footer Row: Bold Price + Dark Pill Buy Button -->
+            <div class="pt-3.5 border-t border-slate-100 flex items-center justify-between gap-3">
+                <div>
+                    <span class="text-lg font-extrabold text-[#0F172A] mono">${{ "%.2f"|format(p.price) }}</span>
+                </div>
+                {% if p.in_stock > 0 %}
+                <a href="/product/{{ p.id }}"
+                   class="inline-flex items-center justify-center px-5 py-2 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold transition">
+                    Buy
+                </a>
+                {% else %}
+                <span class="inline-flex items-center justify-center px-4 py-2 rounded-full bg-slate-100 text-slate-400 text-xs font-semibold cursor-not-allowed">
+                    Sold out
+                </span>
+                {% endif %}
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+
+    <!-- Empty Filter State -->
+    <div id="emptyCatalogState" class="hidden text-center py-16 bg-[#F8FAFC] border border-slate-200 rounded-2xl">
+        <div class="w-12 h-12 rounded-2xl bg-slate-200/70 text-slate-500 flex items-center justify-center mx-auto mb-3 text-lg">
+            <i class="fa-solid fa-magnifying-glass"></i>
+        </div>
+        <h3 class="text-base font-bold text-[#0F172A]">No matching products found</h3>
+        <p class="text-sm text-slate-500 mt-1">Try a different search keyword or toggle off "In stock" to see all products.</p>
+        <button type="button" onclick="resetStoreFilters()" class="mt-4 px-5 py-2 rounded-full bg-[#0F172A] text-white text-xs font-semibold">
+            Show all products
+        </button>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    const heroBrands = {{ hero_brands | tojson }};
+    let activeShowcaseIdx = 0;
+    let activeCat = "{{ selected_cat or 'all' }}";
+
+    function selectShowcaseBrand(idx) {
+        activeShowcaseIdx = idx;
+        const b = heroBrands[idx];
+        if (!b) return;
+        const icon = document.getElementById('showcaseIcon');
+        const pill = document.getElementById('showcasePill');
+        const tag = document.getElementById('showcaseTag');
+        if (icon) {
+            icon.textContent = b.mono;
+            icon.style.background = b.bg;
+            icon.style.color = b.fg;
+        }
+        if (pill) pill.textContent = b.name;
+        if (tag) tag.textContent = b.tag + ' · Tap to browse live plans →';
+
+        heroBrands.forEach((_, i) => {
+            const btn = document.getElementById('heroBrandBtn_' + i);
+            if (!btn) return;
+            if (i === idx) {
+                btn.classList.add('border-emerald-500', 'ring-2', 'ring-emerald-500/20', 'scale-105');
+                btn.classList.remove('border-slate-200');
+            } else {
+                btn.classList.remove('border-emerald-500', 'ring-2', 'ring-emerald-500/20', 'scale-105');
+                btn.classList.add('border-slate-200');
+            }
+        });
+    }
+
+    function filterByShowcaseBrand() {
+        const b = heroBrands[activeShowcaseIdx];
+        if (!b) return;
+        const input = document.getElementById('storeSearchInput');
+        if (input) {
+            input.value = b.name.split(' ')[0];
+            activeCat = 'all';
+            updateCatPillStyles();
+            applyStoreFilters();
+            document.getElementById('products').scrollIntoView({ behavior: 'smooth' });
+        }
+    }
+
+    // Gentle auto-cycle hero showcase
+    setInterval(() => {
+        if (heroBrands.length > 1) {
+            selectShowcaseBrand((activeShowcaseIdx + 1) % heroBrands.length);
+        }
+    }, 4500);
+
+    function selectCategory(slug) {
+        activeCat = slug;
+        updateCatPillStyles();
+        applyStoreFilters();
+    }
+
+    function updateCatPillStyles() {
+        document.querySelectorAll('.cat-pill').forEach(btn => {
+            const isMatch = btn.getAttribute('data-cat-pill') === activeCat;
+            if (isMatch) {
+                btn.className = 'cat-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition bg-[#0F172A] text-white border-[#0F172A]';
+            } else {
+                btn.className = 'cat-pill inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition bg-white text-slate-700 border-slate-200 hover:border-slate-300';
+            }
+        });
+    }
+
+    function applyStoreFilters() {
+        const q = (document.getElementById('storeSearchInput')?.value || '').trim().toLowerCase();
+        const inStockOnly = document.getElementById('inStockOnlyToggle')?.checked ?? true;
+        const sortBy = document.getElementById('storeSortSelect')?.value || 'featured';
+        const grid = document.getElementById('productGrid');
+        const cards = Array.from(grid.querySelectorAll('.product-card'));
+
+        cards.sort((a, b) => {
+            if (sortBy === 'price_asc') return parseFloat(a.dataset.price) - parseFloat(b.dataset.price);
+            if (sortBy === 'price_desc') return parseFloat(b.dataset.price) - parseFloat(a.dataset.price);
+            if (sortBy === 'name_asc') return a.dataset.name.localeCompare(b.dataset.name);
+            return parseInt(a.dataset.idx) - parseInt(b.dataset.idx);
+        });
+
+        let visible = 0;
+        cards.forEach(card => {
+            grid.appendChild(card);
+            const matchesCat = activeCat === 'all' || card.dataset.cat === activeCat;
+            const matchesStock = !inStockOnly || parseInt(card.dataset.stock) > 0;
+            const matchesQuery = !q || card.dataset.name.includes(q) || card.dataset.desc.includes(q) || card.dataset.brand.includes(q);
+            const show = matchesCat && matchesStock && matchesQuery;
+            card.style.display = show ? 'flex' : 'none';
+            if (show) visible++;
+        });
+
+        const countText = document.getElementById('showingCountText');
+        if (countText) countText.textContent = `Showing ${visible} product${visible === 1 ? '' : 's'}`;
+
+        const emptyEl = document.getElementById('emptyCatalogState');
+        if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+
+        const resetBtn = document.getElementById('resetFilterBtn');
+        if (resetBtn) resetBtn.classList.toggle('hidden', !q && activeCat === 'all');
+    }
+
+    function resetStoreFilters() {
+        const input = document.getElementById('storeSearchInput');
+        if (input) input.value = '';
+        activeCat = 'all';
+        updateCatPillStyles();
+        applyStoreFilters();
+    }
+
+    // Apply initial filter state on load
+    document.addEventListener('DOMContentLoaded', () => {
+        updateCatPillStyles();
+        applyStoreFilters();
+    });
+</script>
+{% endblock %}
