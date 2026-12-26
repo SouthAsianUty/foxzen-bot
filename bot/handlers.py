@@ -52,6 +52,8 @@ from bot.keyboards import (
     brand_plans_keyboard,
     group_products_by_brand,
     detect_product_brand,
+    get_brand_custom_emoji_id,
+    _strip_button_prefix_emoji,
     product_detail_keyboard,
     order_actions_keyboard,
     wallet_deposit_keyboard,
@@ -96,11 +98,10 @@ def _resolve_local_upload(img_ref: str) -> str:
 
 async def resolve_product_banner(product: dict):
     """
-    Priority order for product banner (100% reliable, zero broken Wikimedia URLs):
-    1. Product's own custom photo (Telegram file_id, Web uploaded file, or custom URL)
+    Priority order for product banner (clean bright Foxzen banner by default, never ugly placeholder text):
+    1. Product's own custom uploaded photo (or URL)
     2. Custom Brand Banner set via Admin Bot (/brandbanners)
-    3. Auto-generated sleek Qamify-style PNG poster (local file)
-    4. Default Foxzen banner fallback
+    3. Official Foxzen Digital store banner (foxzen_banner.jpg)
     """
     img = (product.get("image_url") or "").strip()
     if img:
@@ -112,13 +113,9 @@ async def resolve_product_banner(product: dict):
         if brand_custom:
             return _resolve_local_upload(brand_custom)
 
-    try:
-        from banner_gen import generate_product_banner
-        generated = generate_product_banner(product, brand_slug=slug)
-        if generated and os.path.exists(generated):
-            return generated
-    except Exception as e:
-        logger.warning(f"Product banner generator fallback: {e}")
+    custom_welcome = (await get_setting("welcome_banner_url", "")).strip()
+    if custom_welcome:
+        return _resolve_local_upload(custom_welcome)
 
     for fname in ("foxzen_banner.jpg", "logo.jpg"):
         p_path = Path(__file__).resolve().parent.parent / fname
@@ -127,18 +124,14 @@ async def resolve_product_banner(product: dict):
     return None
 
 async def resolve_brand_banner(slug: str, title: str, plans_count: int, min_price: float):
-    """Resolves custom brand banner or auto-generated sleek Qamify-style Brand poster."""
+    """Resolves custom brand banner or clean Foxzen Digital store banner."""
     brand_custom = (await get_setting(f"brand_banner_{slug}", "")).strip()
     if brand_custom:
         return _resolve_local_upload(brand_custom)
 
-    try:
-        from banner_gen import generate_brand_banner
-        generated = generate_brand_banner(slug, title, plans_count, min_price)
-        if generated and os.path.exists(generated):
-            return generated
-    except Exception as e:
-        logger.warning(f"Brand banner generator fallback: {e}")
+    custom_welcome = (await get_setting("welcome_banner_url", "")).strip()
+    if custom_welcome:
+        return _resolve_local_upload(custom_welcome)
 
     for fname in ("foxzen_banner.jpg", "logo.jpg"):
         p_path = Path(__file__).resolve().parent.parent / fname
@@ -530,12 +523,17 @@ def build_product_rich_blocks(p: dict, banner_media: str = None) -> list[dict]:
             }
         })
 
-    # 2. Big Product Title Heading
-    prod_name = (p.get("name") or "Digital Product").strip()
+    # 2. Big Product Title Heading with real Brand Custom Emoji logo
+    raw_prod_name = (p.get("name") or "Digital Product").strip()
+    clean_prod_name = _strip_button_prefix_emoji(raw_prod_name)
+    prod_icon_id = get_brand_custom_emoji_id(product_name=raw_prod_name)
     blocks.append({
         "type": "heading",
         "size": 1,
-        "text": prod_name
+        "text": [
+            {"type": "custom_emoji", "custom_emoji_id": prod_icon_id, "alternative_text": "✨"},
+            f" {clean_prod_name}"
+        ]
     })
 
     # 3. Bordered 2-Column Specs Table (exact Qamify layout)
@@ -650,6 +648,129 @@ async def send_product_rich_card(
     if len(caption) > 980:
         caption = caption[:977] + "..."
     await send_photo_card(callback, banner, caption, reply_markup)
+
+def build_brand_plans_rich_blocks(
+    slug: str,
+    brand_title: str,
+    plans: list,
+    banner_media: str = None
+) -> list[dict]:
+    """
+    Builds sleek Rich Message brand plans overview matching exact reference layout:
+    1. Top Store/Brand Banner Photo
+    2. Big Heading with real Brand Custom Emoji logo (e.g. [OpenAI] Codex API)
+    3. Clean 1-line subtitle
+    4. Bordered 3-Column Table (Plan | Price | Stock) with brand icon on every row
+    5. Footer ('🚀 Tap a plan below to see details and order')
+    """
+    clean_brand = _strip_button_prefix_emoji(brand_title)
+    brand_icon_id = get_brand_custom_emoji_id(slug=slug)
+
+    def _hcell(label: str):
+        return {"text": label, "is_header": True, "align": "left", "valign": "middle"}
+
+    def _cell(rich_text):
+        return {"text": rich_text, "align": "left", "valign": "middle"}
+
+    blocks: list[dict] = []
+
+    if banner_media:
+        blocks.append({
+            "type": "photo",
+            "photo": {"type": "photo", "media": banner_media}
+        })
+
+    blocks.append({
+        "type": "heading",
+        "size": 1,
+        "text": [
+            {"type": "custom_emoji", "custom_emoji_id": brand_icon_id, "alternative_text": "⚡"},
+            f" {clean_brand}"
+        ]
+    })
+
+    blocks.append({
+        "type": "paragraph",
+        "text": f"Ready-to-use {clean_brand} plans with instant auto-delivery."
+    })
+
+    # 3-Column Bordered Table: Plan | Price | Stock
+    table_rows = [[_hcell("Plan"), _hcell("Price"), _hcell("Stock")]]
+    for p in plans[:25]:
+        raw_name = str(p.get("name") or "").strip()
+        clean_plan = _strip_button_prefix_emoji(raw_name)
+        price_str = f"${float(p.get('price', 0.0)):.2f}"
+        in_stock = int(p.get("in_stock", 0))
+        is_api = p.get("fulfillment_type") == "API"
+        if in_stock <= 0:
+            stock_str = "Sold out"
+        elif is_api and in_stock >= 999:
+            stock_str = "In stock"
+        else:
+            stock_str = f"{in_stock} left"
+
+        p_icon = get_brand_custom_emoji_id(product_name=raw_name, slug=slug)
+        table_rows.append([
+            _cell([
+                {"type": "custom_emoji", "custom_emoji_id": p_icon, "alternative_text": "⚡"},
+                f" {clean_plan}"
+            ]),
+            _cell({"type": "bold", "text": price_str}),
+            _cell(stock_str),
+        ])
+
+    blocks.append({
+        "type": "table",
+        "is_bordered": True,
+        "is_compact": True,
+        "cells": table_rows
+    })
+
+    blocks.append({
+        "type": "footer",
+        "text": "🚀 Tap a plan below to see details and order"
+    })
+    return blocks
+
+async def send_brand_plans_rich_card(
+    callback: CallbackQuery,
+    slug: str,
+    brand_title: str,
+    plans: list,
+    banner: str,
+    reply_markup: InlineKeyboardMarkup
+):
+    """Sends native Rich Message Brand Plans card with bordered Plan/Price/Stock table & banner."""
+    chat_id = callback.message.chat.id
+    bot_token = callback.bot.token
+
+    try:
+        await callback.message.delete()
+    except Exception:
+        pass
+
+    local_file = banner if (isinstance(banner, str) and os.path.exists(banner)) else None
+    banner_media = "attach://banner_img" if local_file else banner
+
+    blocks = build_brand_plans_rich_blocks(slug, brand_title, plans, banner_media=banner_media)
+    if await _call_send_rich_message(bot_token, chat_id, blocks, reply_markup, local_file_path=local_file):
+        return
+
+    # Retry with default foxzen_banner.jpg
+    default_local = Path(__file__).resolve().parent.parent / "foxzen_banner.jpg"
+    if default_local.exists() and str(default_local) != local_file:
+        retry_blocks = build_brand_plans_rich_blocks(slug, brand_title, plans, banner_media="attach://banner_img")
+        if await _call_send_rich_message(bot_token, chat_id, retry_blocks, reply_markup, local_file_path=str(default_local)):
+            return
+
+    # Fallback plain card
+    clean_brand = _strip_button_prefix_emoji(brand_title)
+    text = (
+        f"<b>{html.escape(clean_brand)}</b>\n"
+        f"Ready-to-use {html.escape(clean_brand)} plans with instant auto-delivery.\n\n"
+        "🚀 <i>Tap a plan below to see details and order:</i>"
+    )
+    await send_photo_card(callback, banner, text, reply_markup)
 
 async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str):
     """Sends the native Qamify-style Rich Message welcome card with bordered table & banner."""
@@ -1271,13 +1392,9 @@ async def cb_brand_plans(callback: CallbackQuery):
         return
 
     plans = grp["items"]
-    text = (
-        f"<b>{html.escape(grp['title'])}</b>\n"
-        f"⚡ <b>{len(plans)}</b> live plans available · <i>Instant Auto-Delivery</i>\n\n"
-        "👇 <i>Choose a plan below to view details & purchase:</i>"
-    )
     banner = await resolve_brand_banner(slug, grp["title"], len(plans), grp["min_price"])
-    await send_photo_card(callback, banner, text, brand_plans_keyboard(plans))
+    kb = brand_plans_keyboard(plans, slug=slug)
+    await send_brand_plans_rich_card(callback, slug, grp["title"], plans, banner, kb)
     await callback.answer()
 
 @router.callback_query(F.data.startswith("prod_"))

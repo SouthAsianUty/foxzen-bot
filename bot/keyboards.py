@@ -423,8 +423,8 @@ def grouped_shop_keyboard(products: list):
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
-def brand_plans_keyboard(plans: list):
-    """All live plans inside a selected brand (e.g. ChatGPT or Claude API) with real brand icons."""
+def brand_plans_keyboard(plans: list, slug: str = None):
+    """All live plans inside a selected brand with real brand icons + Refresh & Back buttons."""
     buttons = []
     for p in plans[:95]:
         in_stock = int(p.get("in_stock", 0))
@@ -432,21 +432,29 @@ def brand_plans_keyboard(plans: list):
         is_api = p.get("fulfillment_type") == "API"
         raw_name = str(p.get("name") or "").strip()
         name_clean = _strip_button_prefix_emoji(raw_name)
-        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
-        label = f"{name_clean} · ${price:.2f} · {stock_str}"
-        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name, slug=slug)
+        if in_stock > 0:
+            stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+            label = f"{name_clean} · ${price:.2f} · {stock_str}"
+            btn_style = "success"
+        else:
+            label = f"{name_clean} · ${price:.2f} · Sold out"
+            btn_style = "danger"
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"prod_{p['id']}",
-                style="success",
+                style=btn_style,
                 icon_custom_emoji_id=icon_id
             )
         ])
 
+    if slug:
+        buttons.append([
+            InlineKeyboardButton(text="🔄 Refresh", callback_data=f"brand_{slug}", style="primary")
+        ])
     buttons.append([
-        InlineKeyboardButton(text="⬅️ Back to Shop", callback_data="nav_products", style="danger"),
-        InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home")
+        InlineKeyboardButton(text="« Back to Shop", callback_data="nav_products", style="danger")
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
