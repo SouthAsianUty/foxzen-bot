@@ -7,6 +7,7 @@ warranty/type labels, and live ticker items without exposing any supplier secret
 import re
 from typing import Dict, List, Optional, Tuple
 from bot.keyboards import detect_product_brand, clean_product_instructions
+from text_sanitizer import sanitize_public_text
 
 # Qamify-inspired visual category definitions
 STORE_CATEGORIES = [
@@ -137,7 +138,7 @@ def detect_type_short(p: dict) -> str:
 
 def enrich_store_product(p: dict, sold_map: Optional[Dict[int, int]] = None) -> dict:
     """Returns a sanitized, UI-ready public product dictionary (zero supplier secrets)."""
-    raw_name = str(p.get("name") or "Digital Product").strip()
+    raw_name = sanitize_public_text(str(p.get("name") or "Digital Product").strip())
     clean_name = _strip_leading_emoji(raw_name)
     slug, brand_title = detect_product_brand(raw_name)
     cat = classify_store_category(p, slug)
@@ -163,7 +164,7 @@ def enrich_store_product(p: dict, sold_map: Optional[Dict[int, int]] = None) -> 
         stock_state = "in"
         stock_label = "In stock"
 
-    desc = (p.get("description") or "").strip()
+    desc = sanitize_public_text((p.get("description") or "").strip())
     short_desc = desc.splitlines()[0].strip() if desc else f"Instant 24/7 digital delivery for {clean_name}."
     if len(short_desc) > 115:
         short_desc = short_desc[:112].rstrip() + "..."

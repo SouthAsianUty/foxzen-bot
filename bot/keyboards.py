@@ -674,8 +674,9 @@ _GENERIC_INSTRUCTIONS = {
 }
 
 def clean_product_instructions(raw: str) -> str:
-    """Returns real product instructions text, or '' if empty / generic boilerplate."""
-    text = (raw or "").strip()
+    """Returns white-labeled product instructions text, or '' if empty / generic boilerplate."""
+    from text_sanitizer import sanitize_public_text
+    text = sanitize_public_text((raw or "").strip())
     if not text:
         return ""
     if text.lower() in _GENERIC_INSTRUCTIONS:

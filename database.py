@@ -234,6 +234,31 @@ async def init_db():
         
         for k, v in default_settings.items():
             await db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v or "")))
+
+        # White-label sweep: scrub any upstream supplier links/mentions (e.g. qamify.co)
+        # from existing saved product descriptions/instructions and replace with @foxzen_digital
+        try:
+            from text_sanitizer import sanitize_public_text
+            cur = await db.execute("SELECT id, name, description, delivery_instructions FROM products")
+            rows = await cur.fetchall()
+            scrubbed_any = False
+            for r in rows:
+                pid, nm, ds, ins = r[0], r[1] or "", r[2] or "", r[3] or ""
+                c_nm = sanitize_public_text(nm)
+                c_ds = sanitize_public_text(ds)
+                c_ins = sanitize_public_text(ins)
+                if c_nm != nm or c_ds != ds or c_ins != ins:
+                    await db.execute(
+                        "UPDATE products SET name = ?, description = ?, delivery_instructions = ? WHERE id = ?",
+                        (c_nm, c_ds, c_ins, pid)
+                    )
+                    scrubbed_any = True
+            if scrubbed_any:
+                await db.commit()
+                from cloud_backup import schedule_cloud_backup
+                schedule_cloud_backup(reason="white_label_scrub", urgent=True)
+        except Exception:
+            pass
         
         await db.commit()
 
@@ -632,8 +657,12 @@ async def sync_provider_catalog(
 
                 cat_id = await _get_or_create_category_id(db, item.get("category") or "Digital Goods")
                 sell_price = max(0.05, round(wholesale * (1.0 + eff_markup_pct / 100.0) + eff_markup_fix, 2))
-                desc = (item.get("description") or "").strip() or f"Instant digital delivery powered by {provider['name']}."
-                instr = (item.get("instructions") or "").strip() or "Instant Auto-Delivery. Keep your credentials safe."
+                from text_sanitizer import sanitize_public_text
+                clean_name = sanitize_public_text(item["name"])
+                raw_desc = (item.get("description") or "").strip() or "Instant digital delivery powered by Foxzen Digital."
+                desc = sanitize_public_text(raw_desc)
+                raw_instr = (item.get("instructions") or "").strip() or "Instant Auto-Delivery. Keep your credentials safe."
+                instr = sanitize_public_text(raw_instr)
                 img_url = (item.get("image_url") or "").strip()
 
                 await db.execute("""
@@ -644,7 +673,7 @@ async def sync_provider_catalog(
                     )
                     VALUES (?, ?, ?, ?, ?, ?, 1, 'API', ?, ?, ?, ?, ?)
                 """, (
-                    cat_id, item["name"], desc, sell_price, instr, img_url,
+                    cat_id, clean_name, desc, sell_price, instr, img_url,
                     provider_id, pid_str, wholesale, live_stock, delivery_type
                 ))
                 imported += 1
@@ -1141,7 +1170,7 @@ async def fulfill_order_and_get_stock(order_id: str) -> dict:
         )
         if not api_res.get("success"):
             if api_res.get("error_code") == "insufficient_balance":
-                return {"success": False, "error": "Supplier wallet balance is too low (insufficient_balance). Please top up Qamify wallet!"}
+                return {"success": False, "error": "Product is temporarily unavailable. Please try again shortly or contact @foxzen_digital on Telegram."}
             return {"success": False, "error": api_res.get("error", "Supplier purchase failed")}
             
         delivered_data = api_res["delivered_data"]
@@ -1152,7 +1181,7 @@ async def fulfill_order_and_get_stock(order_id: str) -> dict:
         async with get_db() as db:
             now = datetime.now().isoformat()
             new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
-            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            note = "Paid - awaiting instant supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
             if is_pending_delivery and not delivered_data:
                 delivered_data = f"⏳ Order #{prov_order_id} is being processed by our supplier and will be delivered automatically shortly!"
             await db.execute("""
@@ -1242,7 +1271,7 @@ async def execute_wallet_purchase(order_id: str, telegram_id: int) -> dict:
             is_pending_delivery = api_res.get("status") == "pending"
             new_prov_balance = api_res.get("new_balance")
             new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
-            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            note = "Paid - awaiting instant supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
             if is_pending_delivery and not delivered_data:
                 delivered_data = f"⏳ Order #{prov_order_id} is being processed and will be delivered to your chat automatically!"
 
@@ -1404,7 +1433,7 @@ async def create_and_pay_wallet_order(telegram_id: int, product_id: int, quantit
             is_pending_delivery = api_res.get("status") == "pending"
             new_prov_balance = api_res.get("new_balance")
             new_status = "PROCESSING" if is_pending_delivery else "COMPLETED"
-            note = "Paid at Qamify - awaiting supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
+            note = "Paid - awaiting instant supplier delivery" if is_pending_delivery else "Auto-fulfilled via Reseller API"
             if is_pending_delivery and not delivered_data:
                 delivered_data = f"⏳ Order #{prov_order_id} is being processed and will be delivered to your chat automatically!"
 

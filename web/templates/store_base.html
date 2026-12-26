@@ -111,7 +111,7 @@
 </head>
 <body class="min-h-screen flex flex-col">
 
-    <!-- 1. Top Dark Live Ticker Bar (Qamify-style) -->
+    <!-- 1. Top Dark Live Ticker Bar -->
     <div class="bg-[#0F172A] text-slate-200 text-xs">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-9 flex items-center justify-between gap-3">
             <div class="flex items-center gap-2.5 min-w-0">
@@ -211,7 +211,7 @@
         {% block content %}{% endblock %}
     </main>
 
-    <!-- 3. Qamify-Style 4-Column Footer -->
+    <!-- 3. 4-Column Store Footer -->
     <footer class="border-t border-slate-200 bg-[#F8FAFC] mt-16">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
             <div class="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-slate-200">
@@ -282,7 +282,7 @@
         </div>
     </footer>
 
-    <!-- Floating Live Order Toast (Dismissible, Qamify-style) -->
+    <!-- Floating Live Order Toast -->
     {% if ticker_items and ticker_items|length > 0 %}
     <div id="liveOrderToast" class="fixed bottom-20 right-5 z-40 hidden sm:flex items-center gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xl max-w-xs transition-all duration-300">
         <div id="toastIconWrap" class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 overflow-hidden"

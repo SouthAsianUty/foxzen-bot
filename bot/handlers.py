@@ -175,14 +175,15 @@ async def send_photo_card(callback: CallbackQuery, banner: str, caption: str, re
     return False
 
 def format_qamify_product_caption(p: dict) -> str:
+    from text_sanitizer import sanitize_public_text
     in_stock = int(p.get("in_stock", 0))
     is_api = p.get("fulfillment_type") == "API"
     if in_stock > 0:
         stock_str = "<code>Unlimited</code> (⚡ Instant)" if (is_api and in_stock >= 999) else f"<code>{in_stock} available</code> (✅ Live Stock)"
     else:
         stock_str = "❌ <b>Out of Stock</b>"
-    warranty = p.get("delivery_instructions") or "Full Warranty Coverage & Instant Replacement"
-    desc = (p.get("description") or "").strip()
+    warranty = sanitize_public_text(p.get("delivery_instructions") or "Full Warranty Coverage & Instant Replacement")
+    desc = sanitize_public_text((p.get("description") or "").strip())
     
     caption = (
         f"🏷️ <b>{html.escape(p['name'])}</b>\n"
@@ -553,8 +554,9 @@ def build_product_rich_blocks(p: dict, banner_media: str = None) -> list[dict]:
     })
 
     # 4. Collapsible 'About this product' accordion (collapsed by default — expands on tap!)
-    desc = (p.get("description") or "").strip()
-    instr = (p.get("delivery_instructions") or "").strip()
+    from text_sanitizer import sanitize_public_text
+    desc = sanitize_public_text((p.get("description") or "").strip())
+    instr = sanitize_public_text((p.get("delivery_instructions") or "").strip())
     detail_blocks: list[dict] = []
 
     if desc:
