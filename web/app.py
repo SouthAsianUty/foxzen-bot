@@ -46,10 +46,15 @@ from database import (
     update_settings,
     get_all_user_ids,
     get_all_users,
+    get_user_orders,
     update_user_balance,
     set_user_balance,
     get_user_profile,
     save_or_update_user,
+    create_and_pay_wallet_order,
+    create_web_login_code,
+    get_web_login_status,
+    consume_web_login_code,
     get_providers,
     get_provider,
     add_provider,
@@ -72,7 +77,15 @@ from reseller_api import (
     fetch_provider_products,
     get_sample_provider_products
 )
-from web.auth import create_session_token, get_current_admin, COOKIE_NAME
+from web.auth import (
+    create_session_token,
+    get_current_admin,
+    COOKIE_NAME,
+    USER_COOKIE_NAME,
+    create_user_session_token,
+    verify_tg_magic_link_token,
+    get_logged_in_telegram_id
+)
 from bot.bot_instance import get_bot, send_user_notification, notify_admin
 from web.storefront import (
     STORE_CATEGORIES,
@@ -140,9 +153,18 @@ async def logout():
     response.delete_cookie(COOKIE_NAME)
     return response
 
-# --- Public Qamify-Style Foxzen Digital Storefront ---
-async def _load_store_context() -> dict:
-    """Loads sanitized live products, sold counts, support link, and live ticker for the public shop."""
+# --- Public Qamify-Style Foxzen Digital Storefront & Unified Telegram Account ---
+async def _get_web_user_profile(request: Request):
+    uid = get_logged_in_telegram_id(request)
+    if not uid:
+        return None
+    try:
+        return await get_user_profile(uid)
+    except Exception:
+        return None
+
+async def _load_store_context(request: Request = None) -> dict:
+    """Loads sanitized live products, sold counts, support link, live ticker & logged-in Telegram user."""
     raw_products = await get_products(active_only=True)
     sold_map = {}
     total_completed = 0
@@ -175,11 +197,14 @@ async def _load_store_context() -> dict:
             "id": p["id"],
             "name": p["name"],
             "mono": p["mono"],
+            "brand_icon_url": p["brand_icon_url"],
             "tile_bg": p["tile_bg"],
             "tile_fg": p["tile_fg"],
         }
         for p in ticker_source
     ]
+
+    current_user = await _get_web_user_profile(request) if request else None
 
     return {
         "products": enriched,
@@ -188,11 +213,26 @@ async def _load_store_context() -> dict:
         "support_handle": support_handle,
         "support_url": support_url,
         "ticker_items": ticker_items,
+        "current_user": current_user,
     }
 
 @web_app.get("/", response_class=HTMLResponse)
-async def public_storefront_home(request: Request, cat: str = "all"):
-    ctx = await _load_store_context()
+async def public_storefront_home(request: Request, cat: str = "all", tg_auth: str = None):
+    # Zero-click auto-login when redirected from @foxzen_bot ('BUY ON WEBSITE' / 'Open Foxzen Store')
+    if tg_auth:
+        uid = verify_tg_magic_link_token(tg_auth.strip())
+        if uid:
+            resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+            resp.set_cookie(
+                key=USER_COOKIE_NAME,
+                value=create_user_session_token(uid),
+                max_age=30 * 24 * 3600,
+                httponly=True,
+                samesite="lax"
+            )
+            return resp
+
+    ctx = await _load_store_context(request)
     products = ctx["products"]
     in_stock = ctx["in_stock_products"]
 
@@ -215,6 +255,78 @@ async def public_storefront_home(request: Request, cat: str = "all"):
             "in_stock_products": len(in_stock),
             "total_orders_display": orders_display,
         },
+        "current_user": ctx["current_user"],
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.get("/auth/telegram", response_class=HTMLResponse)
+async def telegram_login_page(request: Request, next: str = "/"):
+    ctx = await _load_store_context(request)
+    safe_next = next if (next and next.startswith("/")) else "/"
+    if ctx["current_user"]:
+        return RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+    login_code = uuid.uuid4().hex[:16]
+    await create_web_login_code(login_code)
+    return templates.TemplateResponse(request=request, name="store_login.html", context={
+        "store_page": "login",
+        "login_code": login_code,
+        "next_url": safe_next,
+        "current_user": None,
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.get("/auth/telegram/poll/{code}")
+async def telegram_login_poll(code: str):
+    st = await get_web_login_status(code.strip())
+    return JSONResponse(content={"status": st.get("status", "INVALID")})
+
+@web_app.get("/auth/telegram/complete/{code}")
+async def telegram_login_complete(code: str, next: str = "/"):
+    uid = await consume_web_login_code(code.strip())
+    safe_next = next if (next and next.startswith("/")) else "/"
+    if not uid:
+        return RedirectResponse(url="/auth/telegram", status_code=status.HTTP_303_SEE_OTHER)
+    resp = RedirectResponse(url=safe_next, status_code=status.HTTP_303_SEE_OTHER)
+    resp.set_cookie(
+        key=USER_COOKIE_NAME,
+        value=create_user_session_token(uid),
+        max_age=30 * 24 * 3600,
+        httponly=True,
+        samesite="lax"
+    )
+    return resp
+
+@web_app.get("/auth/logout")
+async def customer_logout():
+    resp = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    resp.delete_cookie(USER_COOKIE_NAME)
+    return resp
+
+@web_app.get("/my-orders", response_class=HTMLResponse)
+async def customer_my_orders_page(request: Request):
+    ctx = await _load_store_context(request)
+    user = ctx["current_user"]
+    if not user:
+        return RedirectResponse(url="/auth/telegram?next=/my-orders", status_code=status.HTTP_303_SEE_OTHER)
+
+    from bot.keyboards import clean_product_instructions
+    raw_orders = await get_user_orders(user["telegram_id"], limit=50, status=None)
+    orders = []
+    for o in raw_orders:
+        if o.get("status") == "CANCELLED":
+            continue
+        o["clean_instructions"] = clean_product_instructions(o.get("delivery_instructions"))
+        orders.append(o)
+
+    return templates.TemplateResponse(request=request, name="store_orders.html", context={
+        "store_page": "orders",
+        "profile": user,
+        "orders": orders,
+        "current_user": user,
         "support_handle": ctx["support_handle"],
         "support_url": ctx["support_url"],
         "ticker_items": ctx["ticker_items"],
@@ -222,7 +334,7 @@ async def public_storefront_home(request: Request, cat: str = "all"):
 
 @web_app.get("/product/{product_id}", response_class=HTMLResponse)
 async def public_storefront_product(request: Request, product_id: int):
-    ctx = await _load_store_context()
+    ctx = await _load_store_context(request)
     match = next((p for p in ctx["products"] if p["id"] == product_id), None)
     if not match:
         return RedirectResponse(url="/#products", status_code=status.HTTP_303_SEE_OTHER)
@@ -242,6 +354,7 @@ async def public_storefront_product(request: Request, product_id: int):
         "store_page": "product",
         "product": match,
         "related_products": related,
+        "current_user": ctx["current_user"],
         "support_handle": ctx["support_handle"],
         "support_url": ctx["support_url"],
         "ticker_items": ctx["ticker_items"],
@@ -249,7 +362,7 @@ async def public_storefront_product(request: Request, product_id: int):
 
 @web_app.get("/checkout/{product_id}", response_class=HTMLResponse)
 async def public_storefront_checkout_page(request: Request, product_id: int, qty: int = 1, error: str = None):
-    ctx = await _load_store_context()
+    ctx = await _load_store_context(request)
     match = next((p for p in ctx["products"] if p["id"] == product_id), None)
     if not match or match["in_stock"] <= 0:
         return RedirectResponse(url=f"/product/{product_id}" if match else "/#products", status_code=status.HTTP_303_SEE_OTHER)
@@ -268,6 +381,100 @@ async def public_storefront_checkout_page(request: Request, product_id: int, qty
         "error_msg": error,
         "delivered": None,
         "pending_order": None,
+        "current_user": ctx["current_user"],
+        "support_handle": ctx["support_handle"],
+        "support_url": ctx["support_url"],
+        "ticker_items": ctx["ticker_items"],
+    })
+
+@web_app.post("/checkout/{product_id}/wallet", response_class=HTMLResponse)
+async def public_storefront_wallet_checkout(request: Request, product_id: int, qty: int = Form(1)):
+    """1-Click Instant Purchase on Website using the customer's Unified Foxzen Telegram Wallet!"""
+    ctx = await _load_store_context(request)
+    user = ctx["current_user"]
+    if not user:
+        return RedirectResponse(url=f"/auth/telegram?next=/checkout/{product_id}?qty={qty}", status_code=status.HTTP_303_SEE_OTHER)
+
+    match = next((p for p in ctx["products"] if p["id"] == product_id), None)
+    if not match or match["in_stock"] <= 0:
+        return RedirectResponse(url="/#products", status_code=status.HTTP_303_SEE_OTHER)
+
+    max_q = 100 if match["unlimited"] else match["in_stock"]
+    safe_qty = max(1, min(max_q, int(qty or 1)))
+    total_amount = round(match["price"] * safe_qty, 2)
+    binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+
+    res = await create_and_pay_wallet_order(user["telegram_id"], product_id, quantity=safe_qty)
+    if not res.get("success"):
+        err = res.get("error", "Purchase failed")
+        if err == "insufficient_balance":
+            err = f"Insufficient wallet balance (${user['balance']:.2f} available, ${total_amount:.2f} required)."
+        elif err == "out_of_stock":
+            err = "Sorry, this product just went out of stock!"
+        return templates.TemplateResponse(request=request, name="store_checkout.html", context={
+            "store_page": "checkout",
+            "product": match,
+            "qty": safe_qty,
+            "total_amount": total_amount,
+            "binance_pay_id": binance_pay_id,
+            "error_msg": err,
+            "delivered": None,
+            "pending_order": None,
+            "current_user": user,
+            "support_handle": ctx["support_handle"],
+            "support_url": ctx["support_url"],
+            "ticker_items": ctx["ticker_items"],
+        })
+
+    order_id = res["order_id"]
+    creds = res["delivered_data"]
+    updated_user = await get_user_profile(user["telegram_id"])
+
+    # Also deliver a synced copy straight into the buyer's @foxzen_bot chat!
+    try:
+        import html as _html
+        from bot.keyboards import delivery_success_keyboard
+        instr_block = (
+            f"\n\n📋 <b>Instructions:</b>\n<blockquote>{_html.escape(match['instructions'])}</blockquote>"
+            if match["instructions"] else ""
+        )
+        await send_user_notification(
+            user["telegram_id"],
+            f"🎉 <b>Website Purchase Delivered (Wallet)!</b>\n\n"
+            f"📦 <b>Order ID:</b> <code>#{order_id}</code>\n"
+            f"🛍️ <b>Product:</b> {_html.escape(str(res['product_name']))}\n"
+            f"💵 <b>Paid:</b> <code>${res['amount']:.2f} USDT</code>\n"
+            f"💰 <b>Remaining Wallet:</b> <code>${res['remaining_balance']:.2f} USDT</code>\n\n"
+            f"🔑 <b>Your Login Details / Credentials:</b>\n"
+            f"<code>{_html.escape(str(creds))}</code>{instr_block}",
+            reply_markup=delivery_success_keyboard(order_id, credentials=creds, instructions=match["instructions"])
+        )
+    except Exception:
+        pass
+
+    # Alert Admin via @foxzenadmin_bot
+    try:
+        await notify_admin(
+            f"🌐⚡ <b>Website Wallet Purchase Delivered!</b>\n\n"
+            f"📦 Order: <code>#{order_id}</code>\n"
+            f"👤 Buyer: @{user.get('username') or 'N/A'} (ID: <code>{user['telegram_id']}</code>)\n"
+            f"🛍️ Product: <b>{res['product_name']}</b> ({safe_qty}x)\n"
+            f"💵 Paid: <b>${res['amount']:.2f} USDT</b> (Unified Wallet)\n"
+            f"💳 Buyer Wallet Left: <code>${res['remaining_balance']:.2f} USDT</code>"
+        )
+    except Exception:
+        pass
+
+    return templates.TemplateResponse(request=request, name="store_checkout.html", context={
+        "store_page": "checkout",
+        "product": match,
+        "qty": safe_qty,
+        "total_amount": total_amount,
+        "binance_pay_id": binance_pay_id,
+        "error_msg": None,
+        "delivered": {"order_id": order_id, "credentials": creds},
+        "pending_order": None,
+        "current_user": updated_user,
         "support_handle": ctx["support_handle"],
         "support_url": ctx["support_url"],
         "ticker_items": ctx["ticker_items"],
@@ -281,7 +488,7 @@ async def public_storefront_checkout_submit(
     binance_tx_id: str = Form(...),
     telegram_id: str = Form("")
 ):
-    ctx = await _load_store_context()
+    ctx = await _load_store_context(request)
     match = next((p for p in ctx["products"] if p["id"] == product_id), None)
     if not match or match["in_stock"] <= 0:
         return RedirectResponse(url="/#products", status_code=status.HTTP_303_SEE_OTHER)
@@ -302,6 +509,7 @@ async def public_storefront_checkout_submit(
             "error_msg": error_msg,
             "delivered": delivered,
             "pending_order": pending_order,
+            "current_user": ctx["current_user"],
             "support_handle": ctx["support_handle"],
             "support_url": ctx["support_url"],
             "ticker_items": ctx["ticker_items"],
@@ -313,7 +521,8 @@ async def public_storefront_checkout_submit(
     if await is_txid_used(clean_tx):
         return _render(error_msg="This Binance Transaction ID has already been used for another order.")
 
-    buyer_tg_id = int(telegram_id.strip()) if telegram_id.strip().isdigit() else 0
+    logged_uid = ctx["current_user"]["telegram_id"] if ctx["current_user"] else 0
+    buyer_tg_id = int(telegram_id.strip()) if telegram_id.strip().isdigit() else logged_uid
     order_id = f"WEB-{uuid.uuid4().hex[:6].upper()}"
     prod_display = f"{match['name']} (x{safe_qty})" if safe_qty > 1 else match["name"]
 
@@ -375,7 +584,6 @@ async def public_storefront_checkout_submit(
                 pass
             return _render(delivered={"order_id": order_id, "credentials": creds})
 
-    # Not immediately auto-verified -> notify admin for manual review
     try:
         await notify_admin(
             f"🌐🔔 <b>New Website Order Pending Verification!</b>\n\n"

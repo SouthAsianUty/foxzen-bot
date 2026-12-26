@@ -1,6 +1,6 @@
 """
 Presentation helpers for the public Foxzen Digital Storefront (Qamify-style UI).
-Classifies live database products into clean visual categories, brand badges,
+Classifies live database products into clean visual categories, crisp brand logos,
 warranty/type labels, and live ticker items without exposing any supplier secrets.
 """
 
@@ -19,63 +19,65 @@ STORE_CATEGORIES = [
 
 CATEGORY_BY_SLUG = {c["slug"]: c for c in STORE_CATEGORIES}
 
-# Brand badge styling (monogram + pastel tile bg + foreground color)
-BRAND_VISUALS: Dict[str, Tuple[str, str, str, str]] = {
-    "chatgpt": ("GPT", "#ECFDF5", "#047857", "ai"),
-    "claude": ("CL", "#FFF7ED", "#C2410C", "ai"),
-    "codex": ("CDX", "#EEF2FF", "#4338CA", "ai"),
-    "muse": ("MS", "#F5F3FF", "#6D28D9", "ai"),
-    "gemini": ("GM", "#EFF6FF", "#1D4ED8", "ai"),
-    "grok": ("GK", "#F1F5F9", "#0F172A", "ai"),
-    "lovable": ("LV", "#FDF4FF", "#A21CAF", "ai"),
-    "cursor": ("CR", "#F0F9FF", "#0369A1", "ai"),
-    "perplexity": ("PX", "#ECFEFF", "#0E7490", "ai"),
-    "midjourney": ("MJ", "#F5F3FF", "#5B21B6", "design"),
-    "heygen": ("HG", "#EEF2FF", "#4338CA", "design"),
-    "kling": ("KL", "#F0FDFA", "#0F766E", "design"),
-    "capcut": ("CC", "#F1F5F9", "#0F172A", "design"),
-    "canva": ("CV", "#ECFEFF", "#0E7490", "design"),
-    "adobe": ("AB", "#FFF1F2", "#BE123C", "design"),
-    "figma": ("FG", "#FDF2F8", "#BE185D", "design"),
-    "photoroom": ("PR", "#FAF5FF", "#7E22CE", "design"),
-    "prime": ("PV", "#E0F2FE", "#0369A1", "streaming"),
-    "netflix": ("NF", "#FEF2F2", "#B91C1C", "streaming"),
-    "spotify": ("SP", "#ECFDF5", "#15803D", "streaming"),
-    "youtube": ("YT", "#FEF2F2", "#DC2626", "streaming"),
-    "crunchyroll": ("CR", "#FFF7ED", "#EA580C", "streaming"),
-    "apple_music": ("AM", "#FFF1F2", "#E11D48", "streaming"),
-    "pocketfm": ("PF", "#FFF7ED", "#C2410C", "streaming"),
-    "nordvpn": ("NV", "#EFF6FF", "#1D4ED8", "vpn"),
-    "expressvpn": ("EV", "#FEF2F2", "#B91C1C", "vpn"),
-    "surfshark": ("SS", "#F0FDFA", "#0F766E", "vpn"),
-    "proton": ("PT", "#EEF2FF", "#4F46E5", "vpn"),
-    "autodesk": ("AD", "#ECFEFF", "#0E7490", "productivity"),
-    "notion": ("N", "#F8FAFC", "#0F172A", "productivity"),
-    "office": ("365", "#FFF7ED", "#C2410C", "productivity"),
-    "linkedin": ("in", "#EFF6FF", "#1D4ED8", "productivity"),
-    "jetbrains": ("JB", "#FDF2F8", "#A21CAF", "productivity"),
-    "github": ("GH", "#F1F5F9", "#0F172A", "productivity"),
-    "coursera": ("CS", "#EFF6FF", "#1D4ED8", "productivity"),
-    "udemy": ("UD", "#F5F3FF", "#6D28D9", "productivity"),
-    "duolingo": ("DL", "#ECFDF5", "#15803D", "productivity"),
-    "vidiq": ("VQ", "#EFF6FF", "#2563EB", "design"),
-    "ilovepdf": ("PDF", "#FEF2F2", "#DC2626", "productivity"),
-    "outlook": ("ML", "#F0F9FF", "#0284C7", "productivity"),
+# Brand visual mapping:
+# slug -> (monogram, tile_bg, tile_fg, category_slug, icon_url)
+# icon_url uses crisp official brand SVGs (SimpleIcons / reliable CDNs) with automatic monogram fallback
+BRAND_VISUALS: Dict[str, Tuple[str, str, str, str, str]] = {
+    "chatgpt": ("GPT", "#ECFDF5", "#047857", "ai", "https://cdn.simpleicons.org/openai/10A37F"),
+    "claude": ("CL", "#FFF7ED", "#C2410C", "ai", "https://cdn.simpleicons.org/anthropic/D97757"),
+    "codex": ("CDX", "#EEF2FF", "#4338CA", "ai", "https://cdn.simpleicons.org/openai/4F46E5"),
+    "muse": ("MS", "#F5F3FF", "#6D28D9", "ai", "https://cdn.simpleicons.org/sparkles/7C3AED"),
+    "gemini": ("GM", "#EFF6FF", "#1D4ED8", "ai", "https://cdn.simpleicons.org/googlegemini/4285F4"),
+    "grok": ("GK", "#F1F5F9", "#0F172A", "ai", "https://cdn.simpleicons.org/x/0F172A"),
+    "lovable": ("LV", "#FDF4FF", "#A21CAF", "ai", "https://cdn.simpleicons.org/heart/DB2777"),
+    "cursor": ("CR", "#F0F9FF", "#0369A1", "ai", "https://cdn.simpleicons.org/cursor/0F172A"),
+    "perplexity": ("PX", "#ECFEFF", "#0E7490", "ai", "https://cdn.simpleicons.org/perplexity/1FB8CD"),
+    "midjourney": ("MJ", "#F5F3FF", "#5B21B6", "design", "https://cdn.simpleicons.org/midjourney/5B21B6"),
+    "heygen": ("HG", "#EEF2FF", "#4338CA", "design", "https://cdn.simpleicons.org/video/4F46E5"),
+    "kling": ("KL", "#F0FDFA", "#0F766E", "design", "https://cdn.simpleicons.org/film/0F766E"),
+    "capcut": ("CC", "#F1F5F9", "#0F172A", "design", "https://cdn.simpleicons.org/capcut/0F172A"),
+    "canva": ("CV", "#ECFEFF", "#0E7490", "design", "https://cdn.simpleicons.org/canva/00C4CC"),
+    "adobe": ("AB", "#FFF1F2", "#BE123C", "design", "https://cdn.simpleicons.org/adobecreativecloud/DA1F26"),
+    "figma": ("FG", "#FDF2F8", "#BE185D", "design", "https://cdn.simpleicons.org/figma/F24E1E"),
+    "photoroom": ("PR", "#FAF5FF", "#7E22CE", "design", "https://cdn.simpleicons.org/camera/7E22CE"),
+    "prime": ("PV", "#E0F2FE", "#0369A1", "streaming", "https://cdn.simpleicons.org/primevideo/00A8E1"),
+    "netflix": ("NF", "#FEF2F2", "#B91C1C", "streaming", "https://cdn.simpleicons.org/netflix/E50914"),
+    "spotify": ("SP", "#ECFDF5", "#15803D", "streaming", "https://cdn.simpleicons.org/spotify/1DB954"),
+    "youtube": ("YT", "#FEF2F2", "#DC2626", "streaming", "https://cdn.simpleicons.org/youtube/FF0000"),
+    "crunchyroll": ("CR", "#FFF7ED", "#EA580C", "streaming", "https://cdn.simpleicons.org/crunchyroll/F47521"),
+    "apple_music": ("AM", "#FFF1F2", "#E11D48", "streaming", "https://cdn.simpleicons.org/applemusic/FA243C"),
+    "pocketfm": ("PF", "#FFF7ED", "#C2410C", "streaming", "https://cdn.simpleicons.org/podcastaddict/EA580C"),
+    "nordvpn": ("NV", "#EFF6FF", "#1D4ED8", "vpn", "https://cdn.simpleicons.org/nordvpn/4687FF"),
+    "expressvpn": ("EV", "#FEF2F2", "#B91C1C", "vpn", "https://cdn.simpleicons.org/expressvpn/DA3940"),
+    "surfshark": ("SS", "#F0FDFA", "#0F766E", "vpn", "https://cdn.simpleicons.org/surfshark/178BF1"),
+    "proton": ("PT", "#EEF2FF", "#4F46E5", "vpn", "https://cdn.simpleicons.org/protonvpn/6D4AFF"),
+    "autodesk": ("AD", "#ECFEFF", "#0E7490", "productivity", "https://cdn.simpleicons.org/autodesk/0696D7"),
+    "notion": ("N", "#F8FAFC", "#0F172A", "productivity", "https://cdn.simpleicons.org/notion/0F172A"),
+    "office": ("365", "#FFF7ED", "#C2410C", "productivity", "https://cdn.simpleicons.org/microsoftoffice/D83B01"),
+    "linkedin": ("in", "#EFF6FF", "#1D4ED8", "productivity", "https://cdn.simpleicons.org/linkedin/0A66C2"),
+    "jetbrains": ("JB", "#FDF2F8", "#A21CAF", "productivity", "https://cdn.simpleicons.org/jetbrains/0F172A"),
+    "github": ("GH", "#F1F5F9", "#0F172A", "productivity", "https://cdn.simpleicons.org/github/181717"),
+    "coursera": ("CS", "#EFF6FF", "#1D4ED8", "productivity", "https://cdn.simpleicons.org/coursera/0056D2"),
+    "udemy": ("UD", "#F5F3FF", "#6D28D9", "productivity", "https://cdn.simpleicons.org/udemy/A435F0"),
+    "duolingo": ("DL", "#ECFDF5", "#15803D", "productivity", "https://cdn.simpleicons.org/duolingo/58CC02"),
+    "vidiq": ("VQ", "#EFF6FF", "#2563EB", "design", "https://cdn.simpleicons.org/youtube/2563EB"),
+    "ilovepdf": ("PDF", "#FEF2F2", "#DC2626", "productivity", "https://cdn.simpleicons.org/adobeacrobatreader/EC1C24"),
+    "outlook": ("ML", "#F0F9FF", "#0284C7", "productivity", "https://cdn.simpleicons.org/microsoftoutlook/0078D4"),
 }
 
 HERO_SHOWCASE_BRANDS = [
-    {"slug": "chatgpt", "name": "ChatGPT Plus", "mono": "GPT", "bg": "#ECFDF5", "fg": "#047857", "tag": "AI Tools"},
-    {"slug": "claude", "name": "Claude API", "mono": "CL", "bg": "#FFF7ED", "fg": "#C2410C", "tag": "AI Tools"},
-    {"slug": "gemini", "name": "Google Gemini", "mono": "GM", "bg": "#EFF6FF", "fg": "#1D4ED8", "tag": "AI Tools"},
-    {"slug": "capcut", "name": "CapCut Pro", "mono": "CC", "bg": "#F1F5F9", "fg": "#0F172A", "tag": "Design & Video"},
-    {"slug": "canva", "name": "Canva Pro", "mono": "CV", "bg": "#ECFEFF", "fg": "#0E7490", "tag": "Design & Video"},
-    {"slug": "prime", "name": "Prime Video", "mono": "PV", "bg": "#E0F2FE", "fg": "#0369A1", "tag": "Streaming"},
-    {"slug": "spotify", "name": "Spotify Premium", "mono": "SP", "bg": "#ECFDF5", "fg": "#15803D", "tag": "Streaming"},
-    {"slug": "cursor", "name": "Cursor Pro", "mono": "CR", "bg": "#F0F9FF", "fg": "#0369A1", "tag": "AI Tools"},
-    {"slug": "codex", "name": "Codex API", "mono": "CDX", "bg": "#EEF2FF", "fg": "#4338CA", "tag": "AI Tools"},
-    {"slug": "linkedin", "name": "LinkedIn Premium", "mono": "in", "bg": "#EFF6FF", "fg": "#1D4ED8", "tag": "Productivity"},
-    {"slug": "autodesk", "name": "Autodesk Suite", "mono": "AD", "bg": "#ECFEFF", "fg": "#0E7490", "tag": "Productivity"},
-    {"slug": "nordvpn", "name": "NordVPN", "mono": "VPN", "bg": "#EFF6FF", "fg": "#1D4ED8", "tag": "VPN & Security"},
+    {"slug": "chatgpt", "name": "ChatGPT Plus", "mono": "GPT", "bg": "#ECFDF5", "fg": "#047857", "glow": "rgba(16, 185, 129, 0.25)", "tag": "AI Tools", "icon_url": "https://cdn.simpleicons.org/openai/10A37F"},
+    {"slug": "claude", "name": "Claude API", "mono": "CL", "bg": "#FFF7ED", "fg": "#C2410C", "glow": "rgba(217, 119, 87, 0.28)", "tag": "AI Tools", "icon_url": "https://cdn.simpleicons.org/anthropic/D97757"},
+    {"slug": "gemini", "name": "Google Gemini", "mono": "GM", "bg": "#EFF6FF", "fg": "#1D4ED8", "glow": "rgba(66, 133, 244, 0.26)", "tag": "AI Tools", "icon_url": "https://cdn.simpleicons.org/googlegemini/4285F4"},
+    {"slug": "capcut", "name": "CapCut Pro", "mono": "CC", "bg": "#F1F5F9", "fg": "#0F172A", "glow": "rgba(15, 23, 42, 0.16)", "tag": "Design & Video", "icon_url": "https://cdn.simpleicons.org/capcut/0F172A"},
+    {"slug": "canva", "name": "Canva Pro", "mono": "CV", "bg": "#ECFEFF", "fg": "#0E7490", "glow": "rgba(0, 196, 204, 0.26)", "tag": "Design & Video", "icon_url": "https://cdn.simpleicons.org/canva/00C4CC"},
+    {"slug": "prime", "name": "Prime Video", "mono": "PV", "bg": "#E0F2FE", "fg": "#0369A1", "glow": "rgba(0, 168, 225, 0.26)", "tag": "Streaming", "icon_url": "https://cdn.simpleicons.org/primevideo/00A8E1"},
+    {"slug": "spotify", "name": "Spotify Premium", "mono": "SP", "bg": "#ECFDF5", "fg": "#15803D", "glow": "rgba(29, 185, 84, 0.25)", "tag": "Streaming", "icon_url": "https://cdn.simpleicons.org/spotify/1DB954"},
+    {"slug": "cursor", "name": "Cursor Pro", "mono": "CR", "bg": "#F0F9FF", "fg": "#0369A1", "glow": "rgba(14, 165, 233, 0.24)", "tag": "AI Tools", "icon_url": "https://cdn.simpleicons.org/cursor/0F172A"},
+    {"slug": "figma", "name": "Figma Pro", "mono": "FG", "bg": "#FDF2F8", "fg": "#BE185D", "glow": "rgba(242, 78, 30, 0.22)", "tag": "Design & Video", "icon_url": "https://cdn.simpleicons.org/figma/F24E1E"},
+    {"slug": "linkedin", "name": "LinkedIn Premium", "mono": "in", "bg": "#EFF6FF", "fg": "#1D4ED8", "glow": "rgba(10, 102, 194, 0.25)", "tag": "Productivity", "icon_url": "https://cdn.simpleicons.org/linkedin/0A66C2"},
+    {"slug": "notion", "name": "Notion Plus", "mono": "N", "bg": "#F8FAFC", "fg": "#0F172A", "glow": "rgba(15, 23, 42, 0.15)", "tag": "Productivity", "icon_url": "https://cdn.simpleicons.org/notion/0F172A"},
+    {"slug": "nordvpn", "name": "NordVPN", "mono": "VPN", "bg": "#EFF6FF", "fg": "#1D4ED8", "glow": "rgba(70, 135, 255, 0.25)", "tag": "VPN & Security", "icon_url": "https://cdn.simpleicons.org/nordvpn/4687FF"},
 ]
 
 
@@ -137,11 +139,12 @@ def enrich_store_product(p: dict, sold_map: Optional[Dict[int, int]] = None) -> 
     cat = classify_store_category(p, slug)
 
     if slug and slug in BRAND_VISUALS:
-        mono, tile_bg, tile_fg, _ = BRAND_VISUALS[slug]
+        mono, tile_bg, tile_fg, _, brand_icon_url = BRAND_VISUALS[slug]
     else:
         words = [w for w in re.findall(r"[A-Za-z0-9]+", clean_name) if w]
         mono = "".join(w[0] for w in words[:2]).upper() if words else "FX"
         tile_bg, tile_fg = cat["bg"], cat["color"]
+        brand_icon_url = ""
 
     in_stock = int(p.get("in_stock") or 0)
     is_api = p.get("fulfillment_type") == "API"
@@ -184,6 +187,7 @@ def enrich_store_product(p: dict, sold_map: Optional[Dict[int, int]] = None) -> 
         "category_color": cat["color"],
         "category_bg": cat["bg"],
         "brand_slug": slug or "",
+        "brand_icon_url": brand_icon_url,
         "mono": mono,
         "tile_bg": tile_bg,
         "tile_fg": tile_fg,

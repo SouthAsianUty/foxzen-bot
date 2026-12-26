@@ -4,7 +4,7 @@
 
 {% block content %}
 <section class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-7 pb-12">
-    <!-- Top Breadcrumb (Qamify-style) -->
+    <!-- Top Breadcrumb -->
     <nav class="flex items-center gap-2 text-xs text-slate-500 mb-6">
         <a href="/" class="hover:text-[#0F172A] transition">Home</a>
         <i class="fa-solid fa-chevron-right text-[9px] text-slate-300"></i>
@@ -13,14 +13,14 @@
         <span class="text-[#0F172A] font-semibold truncate">{{ product.name }}</span>
     </nav>
 
-    <!-- 1. Hero Two-Column Product Showcase & Buy Box -->
+    <!-- 1. Hero Two-Column Animated Product Showcase & Buy Box -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start pb-12 border-b border-slate-200">
-        <!-- Left Column: Premium Product Artwork Card -->
+        <!-- Left Column: Animated Qamify-Style Product Artwork Card -->
         <div class="lg:col-span-6">
-            <div class="relative rounded-[22px] border border-slate-200 overflow-hidden shadow-lg shadow-slate-900/[0.04]"
-                 style="background: radial-gradient(circle at 80% 25%, rgba(249,115,22,0.12), transparent 55%), radial-gradient(circle at 15% 85%, rgba(16,185,129,0.10), transparent 55%), #F8FAFC;">
-                <!-- Subtle grid pattern overlay -->
-                <div class="absolute inset-0 opacity-40 pointer-events-none"
+            <div class="relative rounded-[24px] border border-slate-200 overflow-hidden shadow-xl shadow-slate-900/[0.05]"
+                 style="background: radial-gradient(circle at 82% 24%, rgba(255,46,121,0.13), transparent 52%), radial-gradient(circle at 18% 85%, rgba(255,138,61,0.12), transparent 52%), #F8FAFC;">
+                <!-- Subtle grid pattern -->
+                <div class="absolute inset-0 opacity-45 pointer-events-none"
                      style="background-image: linear-gradient(to right, #E2E8F0 1px, transparent 1px), linear-gradient(to bottom, #E2E8F0 1px, transparent 1px); background-size: 36px 36px;"></div>
 
                 {% if product.web_image %}
@@ -30,7 +30,7 @@
                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                             Premium Access
                         </span>
-                        <span class="text-xs font-extrabold tracking-tight text-slate-700">🦊 FOXZEN</span>
+                        <img src="/static/foxzen_logo.png" alt="Foxzen Digital" class="h-6 w-auto object-contain">
                     </div>
                     <img src="{{ product.web_image }}" alt="{{ product.name }}"
                          class="w-full rounded-2xl border border-slate-200/80 shadow-md object-cover max-h-80">
@@ -44,17 +44,17 @@
                     </div>
                 </div>
                 {% else %}
-                <div class="relative p-7 sm:p-9 min-h-[340px] flex flex-col justify-between">
+                <div class="relative p-7 sm:p-9 min-h-[360px] flex flex-col justify-between">
                     <div class="flex items-center justify-between">
                         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#0F172A] text-white text-[10px] font-bold uppercase tracking-wider">
                             <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
                             Premium Access
                         </span>
-                        <span class="text-xs font-extrabold tracking-tight text-slate-700">🦊 FOXZEN</span>
+                        <img src="/static/foxzen_logo.png" alt="Foxzen Digital" class="h-6 w-auto object-contain">
                     </div>
 
                     <div class="my-8 flex items-center justify-between gap-6">
-                        <div class="space-y-2 max-w-xs">
+                        <div class="space-y-2.5 max-w-xs">
                             <p class="text-xs font-bold uppercase tracking-wider" style="color: {{ product.category_color }};">
                                 {{ product.category_short }}
                             </p>
@@ -62,13 +62,23 @@
                                 {{ product.name }}
                             </h2>
                             <p class="text-sm font-semibold text-slate-500">
-                                from <span class="text-[#0F172A] font-extrabold mono">${{ "%.2f"|format(product.price) }}</span>
+                                from <span class="bg-gradient-to-r from-[#FF2E79] to-[#FF8A3D] bg-clip-text text-transparent font-extrabold text-lg mono">${{ "%.2f"|format(product.price) }}</span>
                             </p>
                         </div>
 
-                        <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl flex items-center justify-center font-extrabold text-3xl shadow-xl border border-white shrink-0"
-                             style="background: {{ product.tile_bg }}; color: {{ product.tile_fg }};">
-                            {{ product.mono }}
+                        <!-- Animated Floating 3D Brand Pedestal -->
+                        <div class="relative w-32 h-32 flex items-center justify-center shrink-0 fx-float">
+                            <div class="absolute inset-0 rounded-full border-2 border-dashed border-pink-300/60 fx-arc-spin"></div>
+                            <div class="relative w-24 h-24 rounded-3xl flex items-center justify-center shadow-xl border-2 border-white"
+                                 style="background: {{ product.tile_bg }}; color: {{ product.tile_fg }};">
+                                {% if product.brand_icon_url %}
+                                <img src="{{ product.brand_icon_url }}" alt="{{ product.name }}" class="w-12 h-12 object-contain"
+                                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
+                                <span class="font-extrabold text-3xl" style="display:none;">{{ product.mono }}</span>
+                                {% else %}
+                                <span class="font-extrabold text-3xl">{{ product.mono }}</span>
+                                {% endif %}
+                            </div>
                         </div>
                     </div>
 
@@ -97,19 +107,17 @@
                 <p class="text-sm text-slate-500 leading-relaxed">{{ product.short_desc }}</p>
             </div>
 
-            <!-- Big Price -->
             <div class="flex items-baseline gap-2">
                 <span class="text-3xl sm:text-4xl font-extrabold text-[#0F172A] mono">${{ "%.2f"|format(product.price) }}</span>
                 <span class="text-sm text-slate-400 font-medium">per unit</span>
             </div>
 
-            <!-- Bordered Key-Value Facts Table -->
             <div class="border border-slate-200 rounded-2xl divide-y divide-slate-100 text-sm bg-white">
                 <div class="p-3.5 flex items-start justify-between gap-4">
                     <span class="text-slate-500 font-medium">Delivery</span>
                     <div class="text-right">
                         <p class="font-bold text-[#0F172A]">{{ product.delivery_short }}</p>
-                        <p class="text-xs text-slate-400 mt-0.5">Shown right after payment &amp; saved in your bot history.</p>
+                        <p class="text-xs text-slate-400 mt-0.5">Shown right after payment &amp; synced to your Telegram order history.</p>
                     </div>
                 </div>
                 <div class="p-3.5 flex items-center justify-between gap-4">
@@ -137,7 +145,7 @@
                 </div>
             </div>
 
-            <!-- Interactive Purchase Box -->
+            <!-- Purchase Box -->
             <div class="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-5 space-y-4">
                 {% if product.in_stock > 0 %}
                 <div class="flex items-center justify-between">
@@ -157,14 +165,14 @@
                 <div class="space-y-2.5 pt-1">
                     <a id="webCheckoutBtn" href="/checkout/{{ product.id }}?qty=1"
                        class="w-full py-3.5 px-6 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md shadow-slate-900/15 transition">
-                        <span>Buy now</span>
+                        <span>{% if current_user %}Buy now (Wallet: ${{ "%.2f"|format(current_user.balance) }} / Binance){% else %}Buy now{% endif %}</span>
                         <i class="fa-solid fa-arrow-right text-xs"></i>
                     </a>
 
                     <a id="botCheckoutBtn" href="https://t.me/foxzen_bot?start=buy_{{ product.id }}_1" target="_blank"
                        class="w-full py-3 px-6 rounded-full bg-white hover:bg-slate-50 text-[#0F172A] border border-slate-200 text-sm font-semibold flex items-center justify-center gap-2 transition">
                         <i class="fa-brands fa-telegram text-sky-500 text-base"></i>
-                        <span>Buy instantly in @foxzen_bot (Wallet / Binance)</span>
+                        <span>Buy instantly in @foxzen_bot</span>
                     </a>
                 </div>
                 {% else %}
@@ -178,18 +186,16 @@
                 {% endif %}
 
                 <p class="text-xs text-slate-500 text-center leading-relaxed">
-                    Pay with your Foxzen Wallet balance or Binance Pay USDT. Questions?
-                    <a href="{{ support_url }}" target="_blank" class="font-semibold text-[#0F172A] underline hover:text-orange-600">Message {{ support_handle }}</a>
+                    One shared wallet across Website &amp; @foxzen_bot. Questions?
+                    <a href="{{ support_url }}" target="_blank" class="font-semibold text-[#0F172A] underline hover:text-[#FF2E79]">Message {{ support_handle }}</a>
                 </p>
             </div>
         </div>
     </div>
 
-    <!-- 2. Lower Two-Column Details & Sticky "At a glance" Sidebar (Exact Qamify Layout) -->
+    <!-- 2. Lower Details & Sticky Sidebar -->
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 pt-10 items-start">
-        <!-- Main Left Column -->
         <div class="lg:col-span-8 space-y-8">
-            <!-- About This Product -->
             <div class="space-y-3">
                 <h2 class="text-xl font-extrabold text-[#0F172A]">About this product</h2>
                 <div class="text-sm text-slate-600 leading-relaxed whitespace-pre-line bg-white">{{ product.description or 'Instant 24/7 digital delivery powered by Foxzen Digital Store.' }}</div>
@@ -202,7 +208,6 @@
             </div>
             {% endif %}
 
-            <!-- More in Category -->
             {% if related_products and related_products|length > 0 %}
             <div class="pt-6 border-t border-slate-200 space-y-4">
                 <h3 class="text-lg font-extrabold text-[#0F172A]">More in {{ product.category_short }}</h3>
@@ -212,7 +217,13 @@
                         <div class="flex items-center gap-3 min-w-0">
                             <div class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0"
                                  style="background: {{ rp.tile_bg }}; color: {{ rp.tile_fg }};">
+                                {% if rp.brand_icon_url %}
+                                <img src="{{ rp.brand_icon_url }}" alt="{{ rp.name }}" class="w-5 h-5 object-contain"
+                                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
+                                <span style="display:none;">{{ rp.mono }}</span>
+                                {% else %}
                                 {{ rp.mono }}
+                                {% endif %}
                             </div>
                             <div class="min-w-0">
                                 <p class="text-sm font-bold text-[#0F172A] truncate">{{ rp.name }}</p>
@@ -227,7 +238,6 @@
             {% endif %}
         </div>
 
-        <!-- Right Sticky Sidebar: "At a glance" Card -->
         <aside class="lg:col-span-4 lg:sticky lg:top-24">
             <div class="bg-[#F8FAFC] border border-slate-200 rounded-2xl p-6 space-y-4">
                 <h3 class="text-base font-extrabold text-[#0F172A]">At a glance</h3>

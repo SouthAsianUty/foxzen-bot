@@ -3,7 +3,11 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Foxzen Bot Admin{% endblock %}</title>
+    <title>{% block title %}Foxzen Digital — Admin Hub{% endblock %}</title>
+    <link rel="icon" type="image/png" href="/static/foxzen_icon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -40,9 +44,9 @@
 
     <!-- Mobile Header -->
     <div class="md:hidden flex items-center justify-between bg-darkcard p-4 border-b border-darkborder">
-        <div class="flex items-center space-x-3">
-            <span class="text-2xl">🦊</span>
-            <span class="font-bold text-lg text-emerald-400">Foxzen Admin</span>
+        <div class="flex items-center space-x-2.5">
+            <img src="/static/foxzen_icon.png" alt="Foxzen" class="w-8 h-8 rounded-lg shadow">
+            <span class="font-extrabold text-lg bg-gradient-to-r from-[#FF2E79] to-[#FF8A3D] bg-clip-text text-transparent">FOXZEN Admin</span>
         </div>
         <button id="mobileMenuBtn" class="text-slate-300 hover:text-white focus:outline-none">
             <i class="fa-solid fa-bars text-xl"></i>
@@ -52,12 +56,12 @@
     <!-- Sidebar Navigation -->
     <aside id="sidebar" class="w-full md:w-64 bg-darkcard border-r border-darkborder flex flex-col justify-between hidden md:flex min-h-screen">
         <div>
-            <!-- Logo Brand -->
-            <div class="p-6 border-b border-darkborder flex items-center space-x-3">
-                <span class="text-3xl">🦊</span>
+            <!-- Official Foxzen Digital Logo Brand -->
+            <div class="p-5 border-b border-darkborder flex items-center space-x-3">
+                <img src="/static/foxzen_icon.png" alt="Foxzen Digital" class="w-10 h-10 rounded-xl shadow-md shadow-pink-500/20 shrink-0">
                 <div>
-                    <h1 class="font-extrabold text-xl tracking-tight text-emerald-400">Foxzen Digital</h1>
-                    <p class="text-xs text-slate-400">Store & Binance Hub</p>
+                    <h1 class="font-extrabold text-lg tracking-tight bg-gradient-to-r from-[#FF2E79] to-[#FF8A3D] bg-clip-text text-transparent">FOXZEN DIGITAL</h1>
+                    <p class="text-[11px] text-slate-400">Unified Web &amp; Bot Admin</p>
                 </div>
             </div>
 

@@ -1,0 +1,78 @@
+{% extends "store_base.html" %}
+
+{% block title %}Sign in with Telegram — Foxzen Digital{% endblock %}
+
+{% block content %}
+<section class="max-w-md mx-auto px-4 py-14 sm:py-20">
+    <div class="bg-white border border-slate-200 rounded-3xl p-7 sm:p-9 shadow-xl shadow-slate-900/[0.05] text-center space-y-6">
+        <div class="flex flex-col items-center space-y-3">
+            <img src="/static/foxzen_logo.png" alt="Foxzen Digital" class="h-11 w-auto object-contain">
+            <h1 class="text-2xl font-extrabold text-[#0F172A] tracking-tight">Sign in with Telegram</h1>
+            <p class="text-sm text-slate-500 leading-relaxed">
+                Connect your Telegram account once to sync your <strong class="text-[#0F172A]">Foxzen Wallet balance</strong> and <strong class="text-[#0F172A]">Order History</strong> across this website and <span class="font-semibold text-[#0F172A]">@foxzen_bot</span>.
+            </p>
+        </div>
+
+        <div class="p-4 rounded-2xl bg-[#F8FAFC] border border-slate-200 text-left space-y-2 text-xs text-slate-600">
+            <p class="flex items-center gap-2"><i class="fa-solid fa-circle-check text-emerald-500"></i> <span>Same wallet balance on Website &amp; Telegram Bot</span></p>
+            <p class="flex items-center gap-2"><i class="fa-solid fa-circle-check text-emerald-500"></i> <span>Buy here or in bot — all orders show in one place</span></p>
+            <p class="flex items-center gap-2"><i class="fa-solid fa-circle-check text-emerald-500"></i> <span>Zero passwords — instant 1-tap Telegram approval</span></p>
+        </div>
+
+        <div class="space-y-3">
+            <a id="tgLoginBtn" href="https://t.me/foxzen_bot?start=weblogin_{{ login_code }}" target="_blank"
+               onclick="startLoginPolling()"
+               class="w-full py-3.5 px-6 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-bold flex items-center justify-center gap-2.5 shadow-md shadow-slate-900/15 transition">
+                <i class="fa-brands fa-telegram text-sky-400 text-lg"></i>
+                <span>Continue with @foxzen_bot</span>
+            </a>
+
+            <div id="pollStatusBox" class="p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-sky-800 text-xs font-medium flex items-center justify-center gap-2">
+                <i class="fa-solid fa-spinner fa-spin"></i>
+                <span>Tap the button above, press <strong>Start</strong> in Telegram — this page signs in automatically!</span>
+            </div>
+        </div>
+
+        <p class="text-[11px] text-slate-400">
+            Already inside <a href="https://t.me/foxzen_bot" target="_blank" class="underline hover:text-[#0F172A]">@foxzen_bot</a>? Just tap <strong>🛍️ BUY ON WEBSITE ↗</strong> in the bot to auto-login with zero clicks!
+        </p>
+    </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+    const loginCode = "{{ login_code }}";
+    const nextUrl = {{ (next_url or "/") | tojson }};
+    let pollTimer = null;
+
+    function startLoginPolling() {
+        if (pollTimer) return;
+        pollTimer = setInterval(async () => {
+            try {
+                const res = await fetch(`/auth/telegram/poll/${loginCode}`);
+                const data = await res.json();
+                if (data.status === 'APPROVED') {
+                    clearInterval(pollTimer);
+                    const box = document.getElementById('pollStatusBox');
+                    if (box) {
+                        box.className = 'p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-center gap-2';
+                        box.innerHTML = '<i class="fa-solid fa-circle-check"></i> <span>Approved! Signing you in...</span>';
+                    }
+                    window.location.href = `/auth/telegram/complete/${loginCode}?next=${encodeURIComponent(nextUrl)}`;
+                } else if (data.status === 'EXPIRED' || data.status === 'INVALID') {
+                    clearInterval(pollTimer);
+                    const box = document.getElementById('pollStatusBox');
+                    if (box) {
+                        box.className = 'p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium';
+                        box.innerHTML = 'Session expired. <a href="/auth/telegram" class="underline font-bold">Refresh page</a> to try again.';
+                    }
+                }
+            } catch (e) {}
+        }, 1600);
+    }
+
+    // Start polling automatically so even if user opened link in another tab it completes immediately
+    document.addEventListener('DOMContentLoaded', startLoginPolling);
+</script>
+{% endblock %}

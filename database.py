@@ -205,6 +205,16 @@ async def init_db():
                 value TEXT
             );
         """)
+
+        # Web Login Handshake Tokens (for 1-click Sign in with Telegram on website)
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS web_login_tokens (
+                code TEXT PRIMARY KEY,
+                telegram_id INTEGER DEFAULT NULL,
+                status TEXT DEFAULT 'PENDING',
+                created_at INTEGER NOT NULL
+            );
+        """)
         
         await db.commit()
 
@@ -956,21 +966,85 @@ async def cancel_unpaid_orders_for_user(telegram_id: int):
         await db.commit()
 
 async def get_user_orders(telegram_id: int, limit: int = 20, status: str = "COMPLETED"):
-    """Returns user orders, defaulting to ONLY completed successful purchases"""
+    """Returns user orders (including product instructions), defaulting to ONLY completed successful purchases"""
     async with get_db() as db:
         if status:
             cursor = await db.execute("""
-                SELECT * FROM orders 
-                WHERE telegram_id = ? AND status = ? 
-                ORDER BY created_at DESC LIMIT ?
+                SELECT o.*, p.delivery_instructions
+                FROM orders o
+                LEFT JOIN products p ON o.product_id = p.id
+                WHERE o.telegram_id = ? AND o.status = ? 
+                ORDER BY o.created_at DESC LIMIT ?
             """, (telegram_id, status, limit))
         else:
             cursor = await db.execute("""
-                SELECT * FROM orders 
-                WHERE telegram_id = ? 
-                ORDER BY created_at DESC LIMIT ?
+                SELECT o.*, p.delivery_instructions
+                FROM orders o
+                LEFT JOIN products p ON o.product_id = p.id
+                WHERE o.telegram_id = ? 
+                ORDER BY o.created_at DESC LIMIT ?
             """, (telegram_id, limit))
         return [dict(row) for row in await cursor.fetchall()]
+
+# --- Unified Website <-> Telegram Login Handshake ---
+async def create_web_login_code(code: str):
+    import time as _time
+    now = int(_time.time())
+    async with get_db() as db:
+        # Clean up expired codes older than 20 minutes
+        await db.execute("DELETE FROM web_login_tokens WHERE created_at < ?", (now - 1200,))
+        await db.execute(
+            "INSERT OR REPLACE INTO web_login_tokens (code, telegram_id, status, created_at) VALUES (?, NULL, 'PENDING', ?)",
+            (code, now)
+        )
+        await db.commit()
+
+async def approve_web_login_code(code: str, telegram_id: int) -> bool:
+    import time as _time
+    now = int(_time.time())
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT code, created_at FROM web_login_tokens WHERE code = ? AND status = 'PENDING'",
+            (code,)
+        )
+        row = await cur.fetchone()
+        if not row or (now - int(row[1])) > 900:
+            return False
+        await db.execute(
+            "UPDATE web_login_tokens SET telegram_id = ?, status = 'APPROVED' WHERE code = ?",
+            (int(telegram_id), code)
+        )
+        await db.commit()
+        return True
+
+async def get_web_login_status(code: str) -> dict:
+    import time as _time
+    now = int(_time.time())
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT code, telegram_id, status, created_at FROM web_login_tokens WHERE code = ?",
+            (code,)
+        )
+        row = await cur.fetchone()
+        if not row:
+            return {"status": "INVALID"}
+        if (now - int(row[3])) > 900:
+            return {"status": "EXPIRED"}
+        return {"status": row[2], "telegram_id": row[1]}
+
+async def consume_web_login_code(code: str):
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT telegram_id FROM web_login_tokens WHERE code = ? AND status = 'APPROVED'",
+            (code,)
+        )
+        row = await cur.fetchone()
+        if not row or not row[0]:
+            return None
+        uid = int(row[0])
+        await db.execute("DELETE FROM web_login_tokens WHERE code = ?", (code,))
+        await db.commit()
+        return uid
 
 async def get_all_orders(status: str = None, limit: int = 100):
     async with get_db() as db:

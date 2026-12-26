@@ -3,8 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Foxzen Digital — Premium AI &amp; Software Subscriptions{% endblock %}</title>
-    <meta name="description" content="Instant access to premium AI tools, design apps, streaming and VPN plans. Synced live with @foxzen_bot.">
+    <title>{% block title %}Foxzen Digital — Smart Tools for Your Digital Life{% endblock %}</title>
+    <meta name="description" content="Instant access to premium AI tools, design apps, streaming and VPN plans. One unified wallet synced with @foxzen_bot.">
+    <link rel="icon" type="image/png" href="/static/foxzen_icon.png">
+    <link rel="apple-touch-icon" href="/static/foxzen_icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -22,8 +24,8 @@
             --green: #10B981;
             --green-text: #047857;
             --green-soft: #ECFDF5;
-            --accent: #F97316;
-            --accent-dark: #EA580C;
+            --pink: #FF2E79;
+            --orange: #FF8A3D;
         }
         * { box-sizing: border-box; }
         html { scroll-behavior: smooth; }
@@ -44,17 +46,18 @@
             border: 1px solid var(--border);
             border-radius: 16px;
             box-shadow: 0 4px 20px -4px rgba(15, 23, 42, 0.05);
-            transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+            transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
         }
         .fx-card-hover:hover {
-            transform: translateY(-2px);
+            transform: translateY(-3px);
             border-color: #CBD5E1;
-            box-shadow: 0 14px 32px -10px rgba(15, 23, 42, 0.11);
+            box-shadow: 0 16px 36px -12px rgba(15, 23, 42, 0.12);
         }
         .fx-hero-bg {
             background:
-                radial-gradient(640px 320px at 78% 24%, rgba(249, 115, 22, 0.10), transparent 65%),
-                radial-gradient(560px 300px at 18% 12%, rgba(16, 185, 129, 0.07), transparent 65%),
+                radial-gradient(640px 340px at 78% 24%, rgba(255, 46, 121, 0.09), transparent 65%),
+                radial-gradient(560px 320px at 66% 62%, rgba(255, 138, 61, 0.09), transparent 65%),
+                radial-gradient(520px 280px at 16% 12%, rgba(16, 185, 129, 0.07), transparent 65%),
                 linear-gradient(180deg, #FFFFFF 0%, #F8FAFC 100%);
         }
         .fx-navbar {
@@ -75,6 +78,27 @@
             0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65); }
             70% { box-shadow: 0 0 0 7px rgba(16, 185, 129, 0); }
             100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+        @keyframes fxFloat {
+            0%, 100% { transform: translateY(0px) rotate(0deg); }
+            50% { transform: translateY(-9px) rotate(0.6deg); }
+        }
+        @keyframes fxOrbSpin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        @keyframes fxPopIn {
+            0% { opacity: 0; transform: scale(0.84) translateY(8px); }
+            100% { opacity: 1; transform: scale(1) translateY(0px); }
+        }
+        .fx-float {
+            animation: fxFloat 4.2s ease-in-out infinite;
+        }
+        .fx-pop {
+            animation: fxPopIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+        .fx-arc-spin {
+            animation: fxOrbSpin 16s linear infinite;
         }
         .line-clamp-2 {
             display: -webkit-box;
@@ -113,16 +137,13 @@
         </div>
     </div>
 
-    <!-- 2. Sticky Glass Navbar (Qamify-style) -->
+    <!-- 2. Sticky Glass Navbar (Official Foxzen Digital Logo + Unified Telegram Account) -->
     <header class="sticky top-0 z-40 fx-navbar">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-            <!-- Left: Brand + Nav Links -->
+            <!-- Left: Official Logo + Nav Links -->
             <div class="flex items-center gap-5">
-                <a href="/" class="flex items-center gap-2.5 group">
-                    <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-rose-600 text-white flex items-center justify-center shadow-sm shadow-orange-500/25 font-extrabold text-lg">
-                        🦊
-                    </div>
-                    <span class="font-extrabold text-lg tracking-tight text-[#0F172A]">FOXZEN</span>
+                <a href="/" class="flex items-center gap-2 shrink-0">
+                    <img src="/static/foxzen_logo.png" alt="Foxzen Digital" class="h-9 sm:h-10 w-auto object-contain">
                 </a>
 
                 <span class="hidden md:block h-5 w-px bg-slate-200"></span>
@@ -137,26 +158,50 @@
                     <a href="https://t.me/foxzen_bot" target="_blank" class="px-3.5 py-1.5 rounded-full text-slate-600 hover:text-[#0F172A] hover:bg-slate-100 transition">
                         Telegram Bot
                     </a>
+                    {% if current_user %}
+                    <a href="/my-orders" class="px-3.5 py-1.5 rounded-full transition {% if store_page == 'orders' %}bg-[#0F172A] text-white font-semibold{% else %}text-slate-600 hover:text-[#0F172A] hover:bg-slate-100{% endif %}">
+                        My Orders
+                    </a>
+                    {% else %}
                     <a href="https://t.me/Foxzenreseller" target="_blank" class="px-3.5 py-1.5 rounded-full text-slate-600 hover:text-[#0F172A] hover:bg-slate-100 transition">
                         Reseller Channel
                     </a>
+                    {% endif %}
                 </nav>
             </div>
 
-            <!-- Right: Search Icon + Admin + Open Bot CTA -->
-            <div class="flex items-center gap-2.5">
+            <!-- Right: Search + Unified Telegram Login / Wallet Chip -->
+            <div class="flex items-center gap-2 sm:gap-2.5">
                 <button type="button" onclick="focusStoreSearch()" title="Search products (press /)"
                     class="w-9 h-9 rounded-full bg-[#F8FAFC] border border-slate-200 hover:border-slate-300 text-slate-600 hover:text-[#0F172A] flex items-center justify-center transition">
                     <i class="fa-solid fa-magnifying-glass text-xs"></i>
                 </button>
-                <a href="/login" class="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-600 hover:text-[#0F172A] transition">
-                    Admin
+
+                {% if current_user %}
+                <a href="/my-orders" title="Your unified Foxzen Wallet (synced with @foxzen_bot)"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold mono hover:bg-emerald-100 transition">
+                    <i class="fa-solid fa-wallet text-[11px]"></i>
+                    <span>${{ "%.2f"|format(current_user.balance) }}</span>
                 </a>
-                <a href="https://t.me/foxzen_bot" target="_blank"
-                    class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-semibold shadow-sm transition">
-                    <i class="fa-brands fa-telegram text-xs"></i>
-                    <span>Open Bot</span>
+                <a href="/my-orders"
+                    class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#F8FAFC] border border-slate-200 text-xs font-semibold text-[#0F172A] hover:border-slate-300 transition">
+                    <i class="fa-brands fa-telegram text-sky-500"></i>
+                    <span class="max-w-[110px] truncate">{{ '@' + current_user.username if current_user.username else current_user.first_name }}</span>
                 </a>
+                <a href="/auth/logout" title="Sign out"
+                    class="w-8 h-8 rounded-full bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 flex items-center justify-center transition">
+                    <i class="fa-solid fa-right-from-bracket text-xs"></i>
+                </a>
+                {% else %}
+                <a href="/auth/telegram" class="hidden sm:inline-flex px-3.5 py-2 text-sm font-semibold text-slate-600 hover:text-[#0F172A] transition">
+                    Sign in
+                </a>
+                <a href="/auth/telegram"
+                    class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs sm:text-sm font-semibold shadow-sm transition">
+                    <i class="fa-brands fa-telegram text-sky-400"></i>
+                    <span>Login with Telegram</span>
+                </a>
+                {% endif %}
             </div>
         </div>
     </header>
@@ -172,12 +217,11 @@
             <div class="grid grid-cols-1 md:grid-cols-12 gap-8 pb-10 border-b border-slate-200">
                 <!-- Col 1: Brand -->
                 <div class="md:col-span-5 space-y-4">
-                    <a href="/" class="inline-flex items-center gap-2.5">
-                        <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-orange-500 to-rose-600 text-white flex items-center justify-center font-extrabold text-lg">🦊</div>
-                        <span class="font-extrabold text-lg tracking-tight text-[#0F172A]">FOXZEN DIGITAL</span>
+                    <a href="/" class="inline-flex items-center gap-2">
+                        <img src="/static/foxzen_logo.png" alt="Foxzen Digital" class="h-9 w-auto object-contain">
                     </a>
                     <p class="text-sm text-slate-500 leading-relaxed max-w-sm">
-                        Premium AI tools and software subscriptions, delivered instantly. Live stock and orders synced across this website and our Telegram bot.
+                        Premium AI tools and software subscriptions, delivered instantly. One wallet and one order history synced across this website and @foxzen_bot.
                     </p>
                     <div class="flex flex-wrap gap-2.5 pt-1">
                         <a href="https://t.me/foxzen_bot" target="_blank" class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0F172A] hover:bg-[#1E293B] text-white text-xs font-semibold transition">
@@ -203,11 +247,12 @@
                     </ul>
                 </div>
 
-                <!-- Col 3: Store -->
+                <!-- Col 3: Account -->
                 <div class="md:col-span-2 space-y-3">
-                    <h4 class="text-xs font-bold uppercase tracking-wider text-[#0F172A]">Account &amp; Bot</h4>
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-[#0F172A]">Account</h4>
                     <ul class="space-y-2 text-sm text-slate-500">
-                        <li><a href="https://t.me/foxzen_bot" target="_blank" class="hover:text-[#0F172A] transition">Telegram Store Bot</a></li>
+                        <li><a href="/auth/telegram" class="hover:text-[#0F172A] transition">Login with Telegram</a></li>
+                        <li><a href="/my-orders" class="hover:text-[#0F172A] transition">My Orders &amp; Wallet</a></li>
                         <li><a href="https://t.me/Foxzenreseller" target="_blank" class="hover:text-[#0F172A] transition">Reseller Channel</a></li>
                         <li><a href="/login" class="hover:text-[#0F172A] transition">Admin Dashboard</a></li>
                     </ul>
@@ -218,7 +263,7 @@
                     <h4 class="text-xs font-bold uppercase tracking-wider text-[#0F172A]">Help &amp; Support</h4>
                     <ul class="space-y-2 text-sm text-slate-500">
                         <li><a href="{{ support_url }}" target="_blank" class="hover:text-[#0F172A] transition">Telegram Support ({{ support_handle }})</a></li>
-                        <li><a href="https://t.me/foxzen_bot" target="_blank" class="hover:text-[#0F172A] transition">Check My Orders in Bot</a></li>
+                        <li><a href="https://t.me/foxzen_bot" target="_blank" class="hover:text-[#0F172A] transition">Open @foxzen_bot</a></li>
                         <li><span class="text-slate-400">24/7 Instant Auto-Delivery</span></li>
                     </ul>
                 </div>
@@ -231,7 +276,7 @@
                     <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">Binance Pay</span>
                     <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">USDT</span>
                     <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">Foxzen Wallet</span>
-                    <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">Instant Auto-Delivery</span>
+                    <span class="px-2.5 py-1 rounded-full bg-white border border-slate-200 font-semibold text-slate-700">Telegram Sync</span>
                 </div>
             </div>
         </div>
@@ -240,9 +285,15 @@
     <!-- Floating Live Order Toast (Dismissible, Qamify-style) -->
     {% if ticker_items and ticker_items|length > 0 %}
     <div id="liveOrderToast" class="fixed bottom-20 right-5 z-40 hidden sm:flex items-center gap-3 bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-xl max-w-xs transition-all duration-300">
-        <div id="toastIcon" class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0"
+        <div id="toastIconWrap" class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0 overflow-hidden"
              style="background: {{ ticker_items[0].tile_bg }}; color: {{ ticker_items[0].tile_fg }};">
-            {{ ticker_items[0].mono }}
+            {% if ticker_items[0].brand_icon_url %}
+            <img id="toastIconImg" src="{{ ticker_items[0].brand_icon_url }}" alt="" class="w-5 h-5 object-contain" onerror="this.style.display='none';document.getElementById('toastIconMono').style.display='inline';">
+            <span id="toastIconMono" style="display:none;">{{ ticker_items[0].mono }}</span>
+            {% else %}
+            <img id="toastIconImg" src="" alt="" class="w-5 h-5 object-contain" style="display:none;">
+            <span id="toastIconMono">{{ ticker_items[0].mono }}</span>
+            {% endif %}
         </div>
         <a id="toastLink" href="/product/{{ ticker_items[0].id }}" class="min-w-0 flex-1">
             <div class="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600">
@@ -309,14 +360,27 @@
                 const toastLink = document.getElementById('toastLink');
                 const toastName = document.getElementById('toastName');
                 const toastTime = document.getElementById('toastTime');
-                const toastIcon = document.getElementById('toastIcon');
-                if (toastLink && toastName && toastTime && toastIcon) {
+                const toastWrap = document.getElementById('toastIconWrap');
+                const toastImg = document.getElementById('toastIconImg');
+                const toastMono = document.getElementById('toastIconMono');
+                if (toastLink && toastName && toastTime && toastWrap) {
                     toastLink.href = '/product/' + item.id;
                     toastName.textContent = item.name;
                     toastTime.textContent = 'Verified purchase · ' + ago;
-                    toastIcon.textContent = item.mono;
-                    toastIcon.style.background = item.tile_bg;
-                    toastIcon.style.color = item.tile_fg;
+                    toastWrap.style.background = item.tile_bg;
+                    toastWrap.style.color = item.tile_fg;
+                    if (toastImg && toastMono) {
+                        if (item.brand_icon_url) {
+                            toastImg.src = item.brand_icon_url;
+                            toastImg.style.display = 'block';
+                            toastMono.style.display = 'none';
+                            toastMono.textContent = item.mono;
+                        } else {
+                            toastImg.style.display = 'none';
+                            toastMono.style.display = 'inline';
+                            toastMono.textContent = item.mono;
+                        }
+                    }
                 }
             }, 6500);
         }

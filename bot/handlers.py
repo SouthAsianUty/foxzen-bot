@@ -652,11 +652,16 @@ async def send_product_rich_card(
 async def send_welcome_screen(bot, chat_id: int, user_id: int, bot_username: str):
     """Sends the native Qamify-style Rich Message welcome card with bordered table & banner."""
     from config import SITE_URL
+    from web.auth import create_tg_magic_link_token
     profile = await get_user_profile(user_id)
     channel_link = await get_setting("channel_link", "https://t.me/Foxzenreseller") or "https://t.me/Foxzenreseller"
-    website_link = (await get_setting("website_url", SITE_URL) or SITE_URL).strip()
-    if website_link in ("", "https://foxzen.co", "http://foxzen.co"):
-        website_link = SITE_URL
+    base_site = (await get_setting("website_url", SITE_URL) or SITE_URL).strip()
+    if base_site in ("", "https://foxzen.co", "http://foxzen.co"):
+        base_site = SITE_URL
+    # Attach signed magic-login token so clicking 'BUY ON WEBSITE' / 'Open Foxzen Store'
+    # logs the customer in automatically with their exact same Telegram Wallet & Order History!
+    sep = "&" if "?" in base_site else "?"
+    website_link = f"{base_site}{sep}tg_auth={create_tg_magic_link_token(user_id)}"
     banner = await get_welcome_banner()
 
     rich_kb = main_inline_menu(
@@ -718,10 +723,11 @@ async def handle_start(message: Message, state: FSMContext):
     await state.clear()
     user = message.from_user
     
-    # Check referral code (/start ref_123456) or website product deep-link (/start buy_<id> or /start buy_<id>_<qty>)
+    # Check referral code (/start ref_123456), website login (/start weblogin_<code>), or product deep-link (/start buy_<id>_<qty>)
     referred_by = None
     buy_pid = None
     buy_qty = None
+    web_login_code = None
     args = message.text.split()
     if len(args) > 1:
         payload = args[1].strip()
@@ -730,6 +736,8 @@ async def handle_start(message: Message, state: FSMContext):
                 referred_by = int(payload.replace("ref_", ""))
             except ValueError:
                 referred_by = None
+        elif payload.startswith("weblogin_"):
+            web_login_code = payload.replace("weblogin_", "", 1).strip()
         elif payload.startswith("buy_"):
             parts = payload.replace("buy_", "", 1).split("_")
             try:
@@ -740,6 +748,34 @@ async def handle_start(message: Message, state: FSMContext):
                 buy_pid = None
 
     await save_or_update_user(user.id, user.username, user.first_name, referred_by=referred_by)
+
+    # 1-Click Website Telegram Login Confirmation
+    if web_login_code:
+        from database import approve_web_login_code
+        from config import SITE_URL
+        from web.auth import create_tg_magic_link_token
+        ok = await approve_web_login_code(web_login_code, user.id)
+        bal = await get_user_balance(user.id)
+        if ok:
+            magic_url = f"{SITE_URL}/?tg_auth={create_tg_magic_link_token(user.id)}"
+            kb = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="🌐 Return to Foxzen Website ↗", url=magic_url, style="success")],
+                [InlineKeyboardButton(text="🛍️ Open Bot Shop", callback_data="nav_products", style="primary")]
+            ])
+            await message.answer(
+                f"✅ <b>Signed in to Foxzen Digital Website!</b>\n\n"
+                f"👤 <b>Account:</b> @{user.username or user.first_name} (<code>{user.id}</code>)\n"
+                f"👛 <b>Synced Wallet Balance:</b> <code>${bal:.2f} USDT</code>\n\n"
+                f"🎉 <i>Your browser is now logged in automatically — all purchases from the website and @foxzen_bot share the exact same wallet &amp; order history!</i>",
+                reply_markup=kb
+            )
+            return
+        else:
+            await message.answer(
+                "⚠️ <b>Login link expired or already used.</b>\n"
+                "Please tap <b>Sign in with Telegram</b> on the website again to get a fresh link."
+            )
+            return
 
     # Website -> Bot deep-link: jump straight to the selected product or checkout!
     if buy_pid:
