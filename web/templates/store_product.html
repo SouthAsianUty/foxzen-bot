@@ -72,11 +72,10 @@
                             <div class="relative w-24 h-24 rounded-3xl flex items-center justify-center shadow-xl border-2 border-white"
                                  style="background: {{ product.tile_bg }}; color: {{ product.tile_fg }};">
                                 {% if product.brand_icon_url %}
-                                <img src="{{ product.brand_icon_url }}" alt="{{ product.name }}" class="w-12 h-12 object-contain"
-                                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
-                                <span class="font-extrabold text-3xl" style="display:none;">{{ product.mono }}</span>
+                                <img src="{{ product.brand_icon_url }}" alt="{{ product.name }}" class="w-14 h-14 rounded-2xl object-contain"
+                                     onerror="this.src='/static/foxzen_icon.png';this.onerror=null;">
                                 {% else %}
-                                <span class="font-extrabold text-3xl">{{ product.mono }}</span>
+                                <img src="/static/foxzen_icon.png" alt="{{ product.name }}" class="w-14 h-14 rounded-2xl object-contain">
                                 {% endif %}
                             </div>
                         </div>
@@ -218,11 +217,10 @@
                             <div class="w-10 h-10 rounded-xl flex items-center justify-center font-extrabold text-xs shrink-0"
                                  style="background: {{ rp.tile_bg }}; color: {{ rp.tile_fg }};">
                                 {% if rp.brand_icon_url %}
-                                <img src="{{ rp.brand_icon_url }}" alt="{{ rp.name }}" class="w-5 h-5 object-contain"
-                                     onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
-                                <span style="display:none;">{{ rp.mono }}</span>
+                                <img src="{{ rp.brand_icon_url }}" alt="{{ rp.name }}" class="w-7 h-7 rounded-lg object-contain"
+                                     onerror="this.src='/static/foxzen_icon.png';this.onerror=null;">
                                 {% else %}
-                                {{ rp.mono }}
+                                <img src="/static/foxzen_icon.png" alt="{{ rp.name }}" class="w-7 h-7 rounded-lg object-contain">
                                 {% endif %}
                             </div>
                             <div class="min-w-0">

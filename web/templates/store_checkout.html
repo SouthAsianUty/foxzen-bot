@@ -211,11 +211,10 @@
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center font-extrabold text-sm shrink-0"
                          style="background: {{ product.tile_bg }}; color: {{ product.tile_fg }};">
                         {% if product.brand_icon_url %}
-                        <img src="{{ product.brand_icon_url }}" alt="{{ product.name }}" class="w-6 h-6 object-contain"
-                             onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
-                        <span style="display:none;">{{ product.mono }}</span>
+                        <img src="{{ product.brand_icon_url }}" alt="{{ product.name }}" class="w-8 h-8 rounded-lg object-contain"
+                             onerror="this.src='/static/foxzen_icon.png';this.onerror=null;">
                         {% else %}
-                        {{ product.mono }}
+                        <img src="/static/foxzen_icon.png" alt="{{ product.name }}" class="w-8 h-8 rounded-lg object-contain">
                         {% endif %}
                     </div>
                     <div class="min-w-0">

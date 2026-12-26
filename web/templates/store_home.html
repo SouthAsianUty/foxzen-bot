@@ -70,7 +70,7 @@
                             <div id="showcaseIconWrap" class="relative w-24 h-24 rounded-3xl flex items-center justify-center shadow-lg border border-white transition-all duration-500"
                                  style="background: #ECFDF5; color: #047857;">
                                 <img id="showcaseLogoImg" src="{{ hero_brands[0].icon_url }}" alt="{{ hero_brands[0].name }}"
-                                     class="w-12 h-12 object-contain fx-pop"
+                                     class="w-14 h-14 rounded-2xl object-contain fx-pop"
                                      onerror="this.style.display='none';document.getElementById('showcaseMono').style.display='inline';">
                                 <span id="showcaseMono" class="font-extrabold text-3xl tracking-tight" style="display:none;">{{ hero_brands[0].mono }}</span>
                             </div>
@@ -94,7 +94,7 @@
                             title="{{ b.name }}"
                             class="w-10 h-10 rounded-xl border flex items-center justify-center transition-all duration-300 shadow-2xs {% if loop.first %}border-emerald-500 ring-2 ring-emerald-500/25 -translate-y-1 scale-105{% else %}border-slate-200 hover:border-slate-300 hover:-translate-y-0.5{% endif %}"
                             style="background: {{ b.bg }}; color: {{ b.fg }};">
-                        <img src="{{ b.icon_url }}" alt="{{ b.name }}" class="w-5 h-5 object-contain"
+                        <img src="{{ b.icon_url }}" alt="{{ b.name }}" class="w-6 h-6 rounded-md object-contain"
                              onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
                         <span class="text-[10px] font-extrabold" style="display:none;">{{ b.mono }}</span>
                     </button>
@@ -234,11 +234,10 @@
                     <div class="w-12 h-12 rounded-xl flex items-center justify-center shrink-0 border border-black/[0.04] transition-transform duration-300 group-hover:scale-105"
                          style="background: {{ p.tile_bg }}; color: {{ p.tile_fg }};">
                         {% if p.brand_icon_url %}
-                        <img src="{{ p.brand_icon_url }}" alt="{{ p.name }}" class="w-6 h-6 object-contain"
-                             onerror="this.style.display='none';this.nextElementSibling.style.display='inline';">
-                        <span class="font-extrabold text-sm tracking-tight" style="display:none;">{{ p.mono }}</span>
+                        <img src="{{ p.brand_icon_url }}" alt="{{ p.name }}" class="w-8 h-8 rounded-lg object-contain"
+                             onerror="this.src='/static/foxzen_icon.png';this.onerror=null;">
                         {% else %}
-                        <span class="font-extrabold text-sm tracking-tight">{{ p.mono }}</span>
+                        <img src="/static/foxzen_icon.png" alt="{{ p.name }}" class="w-8 h-8 rounded-lg object-contain">
                         {% endif %}
                     </div>
                     {% endif %}
