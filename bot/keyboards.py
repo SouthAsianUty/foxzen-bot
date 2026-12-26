@@ -1,4 +1,68 @@
+import re
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, CopyTextButton
+
+# Official Foxzen Digital Telegram Custom Emoji IDs (Pack: t.me/addemoji/foxzen_brands_by_foxzen_bot)
+# Displayed natively inside InlineKeyboardButtons via Telegram Bot API icon_custom_emoji_id
+BRAND_CUSTOM_EMOJI_IDS = {
+    "foxzen": "6161268218339009346",
+    "elevenlabs": "6161275472538774645",
+    "windows": "6161253675579746529",
+    "vpn": "6161213594944939324",
+    "chatgpt": "6161350488437565267",
+    "claude": "6161455053711352317",
+    "codex": "6160941358442882340",
+    "muse": "6161477804153119439",
+    "gemini": "6161417575826726605",
+    "grok": "6161286162712372220",
+    "lovable": "6159077991176479956",
+    "cursor": "6161338849076194108",
+    "perplexity": "6161320445141330975",
+    "midjourney": "6161331341473358718",
+    "heygen": "6159189862189638769",
+    "kling": "6160986696117660320",
+    "capcut": "6161236001789322344",
+    "canva": "6160955196827508648",
+    "adobe": "6161056824343667948",
+    "figma": "6161426612437920006",
+    "photoroom": "6161225792652058999",
+    "prime": "6161384989909854201",
+    "netflix": "6161146833973289556",
+    "spotify": "6160931716241303215",
+    "youtube": "6161075971307873429",
+    "crunchyroll": "6158942957404693557",
+    "apple_music": "6160971736746566336",
+    "pocketfm": "6160999967566603993",
+    "nordvpn": "6160976371016278188",
+    "expressvpn": "6161149312169419699",
+    "surfshark": "6161113861509358597",
+    "proton": "6161400718080091444",
+    "autodesk": "6158794012233837236",
+    "notion": "6161289280858629856",
+    "office": "6161069129424971087",
+    "linkedin": "6160995152908263586",
+    "jetbrains": "6158704603899634325",
+    "github": "6161346309434385202",
+    "coursera": "6161476807720707053",
+    "udemy": "6161230250828113285",
+    "duolingo": "6159045121791763677",
+    "vidiq": "6161075812394083454",
+    "ilovepdf": "6161410330216898868",
+    "outlook": "6159036076590638223",
+}
+
+def _strip_button_prefix_emoji(text: str) -> str:
+    """Strips leading emoji/symbol prefixes so custom brand logo icons don't double up."""
+    cleaned = re.sub(r"^(?:[\d]\uFE0F?\u20E3|[^\w$€£₹A-Za-z])+", "", (text or "").strip())
+    return cleaned.strip() or (text or "").strip()
+
+def get_brand_custom_emoji_id(product_name: str = None, slug: str = None) -> str:
+    """Returns the Telegram custom_emoji_id for a brand slug or product name (defaults to Foxzen logo)."""
+    s = slug
+    if not s and product_name:
+        s, _ = detect_product_brand(product_name)
+    if s and s in BRAND_CUSTOM_EMOJI_IDS:
+        return BRAND_CUSTOM_EMOJI_IDS[s]
+    return BRAND_CUSTOM_EMOJI_IDS["foxzen"]
 
 def main_reply_keyboard():
     """Persistent bottom keyboard for easy navigation"""
@@ -25,11 +89,16 @@ def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", chan
             InlineKeyboardButton(text="🌐 Open Foxzen Store", url=site_url)
         ])
     keyboard.extend([
-        # Full width Green button: [ 🛍️ BUY ON WEBSITE ↗ ]
+        # Full width Green button: [ Foxzen Icon | BUY ON WEBSITE ↗ ]
         [
-            InlineKeyboardButton(text="🛍️ BUY ON WEBSITE ↗", url=site_url, style="success")
+            InlineKeyboardButton(
+                text="BUY ON WEBSITE ↗",
+                url=site_url,
+                style="success",
+                icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["foxzen"]
+            )
         ],
-        # Full width Gold/Yellow button: [ 🛍️ SHOP ]
+        # Full width primary button: [ 🛍️ SHOP ]
         [
             InlineKeyboardButton(text="🛍️ SHOP", callback_data="nav_products", style="primary")
         ],
@@ -252,6 +321,8 @@ BRAND_GROUP_RULES = [
     ("pocketfm", "🎧 PocketFM", ["pocketfm"]),
     ("outlook", "📧 Outlook / Mail", ["outlook", "hotmail"]),
     ("photoroom", "📸 PhotoRoom", ["photoroom"]),
+    ("elevenlabs", "🎙️ ElevenLabs", ["elevenlabs", "eleven labs"]),
+    ("windows", "🪟 Windows", ["windows 10", "windows 11", "windows pro"]),
 ]
 
 def detect_product_brand(product_name: str):
@@ -295,21 +366,35 @@ def group_products_by_brand(products: list):
 
     return multi_groups, singles, brand_map
 
+def _fmt_price_compact(val: float) -> str:
+    """Formats $1.50 -> '$1.50' or '$4' cleanly for compact price ranges."""
+    s = f"{float(val):.2f}"
+    if s.endswith(".00"):
+        return f"${s[:-3]}"
+    return f"${s}"
+
 def grouped_shop_keyboard(products: list):
-    """1-Page Qamify-style Shop: multi-plan brands grouped + single items direct."""
+    """1-Page Shop with real brand custom_emoji_id logos on every button."""
     multi_groups, singles, _ = group_products_by_brand(products)
     buttons = []
 
-    # 1. Multi-plan brand folders first (ChatGPT, Claude API, Codex API, Muse AI, Prime Video, etc.)
+    # 1. Multi-plan brand folders first (ChatGPT, Claude API, Codex API, CapCut, Prime Video, etc.)
     for grp in multi_groups:
         count = len(grp["items"])
         min_p = grp["min_price"]
-        label = f"{grp['title']} ({count} plans • from ${min_p:.2f})"
+        max_p = max(float(x.get("price", 0.0)) for x in grp["items"])
+        price_range = _fmt_price_compact(min_p) if abs(max_p - min_p) < 0.005 else f"{_fmt_price_compact(min_p)}–{_fmt_price_compact(max_p)}"
+        total_stock = grp["total_stock"]
+        stock_str = "In stock" if total_stock >= 999 else f"{total_stock} left"
+        clean_brand = _strip_button_prefix_emoji(grp["title"])
+        label = f"{clean_brand} ▸ {count} Plans · {price_range} · {stock_str}"
+        icon_id = get_brand_custom_emoji_id(slug=grp["slug"])
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"brand_{grp['slug']}",
-                style="primary"
+                style="primary",
+                icon_custom_emoji_id=icon_id
             )
         ])
 
@@ -319,15 +404,17 @@ def grouped_shop_keyboard(products: list):
         in_stock = int(p.get("in_stock", 0))
         price = float(p.get("price", 0.0))
         is_api = p.get("fulfillment_type") == "API"
-        name_clean = str(p.get("name") or "").strip()
-        stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
-        prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
-        label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
+        raw_name = str(p.get("name") or "").strip()
+        name_clean = _strip_button_prefix_emoji(raw_name)
+        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+        label = f"{name_clean} · ${price:.2f} · {stock_str}"
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"prod_{p['id']}",
-                style="success"
+                style="success",
+                icon_custom_emoji_id=icon_id
             )
         ])
 
@@ -337,21 +424,23 @@ def grouped_shop_keyboard(products: list):
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def brand_plans_keyboard(plans: list):
-    """All live plans inside a selected brand (e.g. ChatGPT or Claude API) on 1 page."""
+    """All live plans inside a selected brand (e.g. ChatGPT or Claude API) with real brand icons."""
     buttons = []
     for p in plans[:95]:
         in_stock = int(p.get("in_stock", 0))
         price = float(p.get("price", 0.0))
         is_api = p.get("fulfillment_type") == "API"
-        name_clean = str(p.get("name") or "").strip()
-        stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
-        prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
-        label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
+        raw_name = str(p.get("name") or "").strip()
+        name_clean = _strip_button_prefix_emoji(raw_name)
+        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+        label = f"{name_clean} · ${price:.2f} · {stock_str}"
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"prod_{p['id']}",
-                style="success"
+                style="success",
+                icon_custom_emoji_id=icon_id
             )
         ])
 
@@ -362,7 +451,7 @@ def brand_plans_keyboard(plans: list):
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 def products_keyboard(products: list, category_name: str = None, page: int = 0, per_page: int = 95, page_prefix: str = "shop_page_"):
-    """Qamify-style direct in-stock product catalog (all products on 1 single page, real live stock)"""
+    """Direct in-stock product catalog with real brand custom_emoji_id logos on every button."""
     buttons = []
     total = len(products)
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -373,21 +462,22 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
         in_stock = int(p.get("in_stock", 0))
         price = float(p.get("price", 0.0))
         is_api = p.get("fulfillment_type") == "API"
-        name_clean = str(p.get("name") or "").strip()
+        raw_name = str(p.get("name") or "").strip()
+        name_clean = _strip_button_prefix_emoji(raw_name)
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
         if in_stock > 0:
-            stock_badge = "⚡ Unlimited" if (is_api and in_stock >= 999) else f"📦 {in_stock}"
-            # Avoid double emoji if Qamify product already starts with an icon
-            prefix = "" if (name_clean and ord(name_clean[0]) > 127) else "🛍️ "
-            label = f"{prefix}{name_clean} • ${price:.2f} ({stock_badge})"
+            stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+            label = f"{name_clean} · ${price:.2f} · {stock_str}"
             btn_style = "success"
         else:
-            label = f"❌ {name_clean} • ${price:.2f} (Out of Stock)"
+            label = f"{name_clean} · ${price:.2f} · Sold out"
             btn_style = "danger"
         buttons.append([
             InlineKeyboardButton(
                 text=label,
                 callback_data=f"prod_{p['id']}",
-                style=btn_style
+                style=btn_style,
+                icon_custom_emoji_id=icon_id
             )
         ])
 
