@@ -728,14 +728,39 @@ async def sync_provider_catalog(
                 # Auto-protect margin if wholesale price increased above current retail price, or if explicit reprice requested
                 if reprice_existing or (wholesale > 0 and new_price < wholesale):
                     new_price = max(0.05, round(wholesale * (1.0 + eff_markup_pct / 100.0) + eff_markup_fix, 2))
-                await db.execute("""
-                    UPDATE products SET
-                        api_stock = ?,
-                        provider_price = ?,
-                        price = ?,
-                        delivery_type = ?
-                    WHERE id = ?
-                """, (live_stock, wholesale, new_price, delivery_type, ex["id"]))
+                from text_sanitizer import sanitize_public_text
+                clean_name = sanitize_public_text(item["name"])
+                raw_desc = (item.get("description") or "").strip()
+                raw_instr = (item.get("instructions") or "").strip()
+                if raw_desc or raw_instr:
+                    await db.execute("""
+                        UPDATE products SET
+                            name = ?,
+                            description = CASE WHEN ? != '' THEN ? ELSE description END,
+                            delivery_instructions = CASE WHEN ? != '' THEN ? ELSE delivery_instructions END,
+                            is_active = 1,
+                            api_stock = ?,
+                            provider_price = ?,
+                            price = ?,
+                            delivery_type = ?
+                        WHERE id = ?
+                    """, (
+                        clean_name,
+                        raw_desc, sanitize_public_text(raw_desc),
+                        raw_instr, sanitize_public_text(raw_instr),
+                        live_stock, wholesale, new_price, delivery_type, ex["id"]
+                    ))
+                else:
+                    await db.execute("""
+                        UPDATE products SET
+                            name = ?,
+                            is_active = 1,
+                            api_stock = ?,
+                            provider_price = ?,
+                            price = ?,
+                            delivery_type = ?
+                        WHERE id = ?
+                    """, (clean_name, live_stock, wholesale, new_price, delivery_type, ex["id"]))
                 updated += 1
             elif import_new:
                 if skip_input_required and req_fields:
@@ -765,11 +790,12 @@ async def sync_provider_catalog(
                 ))
                 imported += 1
 
-        # Any previously synced product no longer listed by supplier -> set live stock to 0
+        # Any previously synced product no longer listed by supplier -> deactivate & set live stock to 0
         for old_pid, ex in existing_map.items():
-            if old_pid not in seen_live_ids and ex["api_stock"] != 0:
-                await db.execute("UPDATE products SET api_stock = 0 WHERE id = ?", (ex["id"],))
-                marked_oos += 1
+            if old_pid not in seen_live_ids:
+                await db.execute("UPDATE products SET api_stock = 0, is_active = 0 WHERE id = ?", (ex["id"],))
+                if ex["api_stock"] != 0:
+                    marked_oos += 1
 
         await db.commit()
 

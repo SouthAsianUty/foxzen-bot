@@ -113,9 +113,10 @@ def main_inline_menu(user_id: int = None, bot_username: str = "foxzen_bot", chan
                 icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["foxzen"]
             )
         ],
-        # Full width primary button: [ 🛍️ SHOP ]
+        # Row 2: [ 🛍️ SHOP ] [ 🔍 Search ]
         [
-            InlineKeyboardButton(text="🛍️ SHOP", callback_data="nav_products", style="primary")
+            InlineKeyboardButton(text="🛍️ SHOP", callback_data="nav_products", style="primary"),
+            InlineKeyboardButton(text="🔍 Search", callback_data="nav_search", style="primary")
         ],
         # Row 3: [ Wallet ] [ Freebies ] [ Profile ]
         [
@@ -420,9 +421,13 @@ def _fmt_price_compact(val: float) -> str:
     return f"${s}"
 
 def grouped_shop_keyboard(products: list):
-    """1-Page Full-Catalog Shop with real animated custom_emoji_id logos on every button."""
+    """1-Page Live In-Stock Shop with quick Search button & real animated custom_emoji_id logos."""
     multi_groups, singles, _ = group_products_by_brand(products)
-    buttons = []
+    buttons = [
+        [
+            InlineKeyboardButton(text="🔍 Search Products", callback_data="nav_search", style="primary")
+        ]
+    ]
 
     # 1. Multi-plan brand folders (ChatGPT, Claude API, Codex API, CapCut, Prime Video, VPNs, etc.)
     for grp in multi_groups:
@@ -482,6 +487,57 @@ def grouped_shop_keyboard(products: list):
 
     buttons.append([
         InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="nav_home", style="danger")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def search_prompt_keyboard():
+    """Quick 1-tap search chips + Back to Shop / Main Menu."""
+    buttons = [
+        [
+            InlineKeyboardButton(text="ChatGPT", callback_data="qsearch_chatgpt", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["chatgpt"]),
+            InlineKeyboardButton(text="CapCut", callback_data="qsearch_capcut", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["capcut"]),
+            InlineKeyboardButton(text="VPN", callback_data="qsearch_vpn", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["vpn"]),
+        ],
+        [
+            InlineKeyboardButton(text="Claude", callback_data="qsearch_claude", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["claude"]),
+            InlineKeyboardButton(text="Spotify", callback_data="qsearch_spotify", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["spotify"]),
+            InlineKeyboardButton(text="Canva", callback_data="qsearch_canva", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["canva"]),
+        ],
+        [
+            InlineKeyboardButton(text="🛍️ Browse All Shop", callback_data="nav_products", style="success"),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home"),
+        ],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def search_results_keyboard(matches: list):
+    """Displays matching live in-stock products with real brand logos + Search Again / Shop buttons."""
+    buttons = []
+    for p in matches[:40]:
+        in_stock = int(p.get("in_stock", 0))
+        price = float(p.get("price", 0.0))
+        is_api = p.get("fulfillment_type") == "API"
+        raw_name = str(p.get("name") or "").strip()
+        name_clean = _strip_button_prefix_emoji(raw_name)
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
+        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+        label = f"{name_clean} · ${price:.2f} · {stock_str}"
+        buttons.append([
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"prod_{p['id']}",
+                style="success",
+                icon_custom_emoji_id=icon_id,
+            )
+        ])
+    buttons.append([
+        InlineKeyboardButton(text="🔍 Search Again", callback_data="nav_search", style="primary"),
+        InlineKeyboardButton(text="🛍️ Full Shop", callback_data="nav_products", style="primary"),
+    ])
+    buttons.append([
+        InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home", style="danger"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 
@@ -563,6 +619,57 @@ def products_keyboard(products: list, category_name: str = None, page: int = 0, 
 
     buttons.append([
         InlineKeyboardButton(text="⬅️ Back to Menu", callback_data="nav_home", style="danger")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def search_prompt_keyboard():
+    """Quick 1-tap search chips + Back to Shop / Main Menu."""
+    buttons = [
+        [
+            InlineKeyboardButton(text="ChatGPT", callback_data="qsearch_chatgpt", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["chatgpt"]),
+            InlineKeyboardButton(text="CapCut", callback_data="qsearch_capcut", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["capcut"]),
+            InlineKeyboardButton(text="VPN", callback_data="qsearch_vpn", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["vpn"]),
+        ],
+        [
+            InlineKeyboardButton(text="Claude", callback_data="qsearch_claude", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["claude"]),
+            InlineKeyboardButton(text="Spotify", callback_data="qsearch_spotify", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["spotify"]),
+            InlineKeyboardButton(text="Canva", callback_data="qsearch_canva", style="primary", icon_custom_emoji_id=BRAND_CUSTOM_EMOJI_IDS["canva"]),
+        ],
+        [
+            InlineKeyboardButton(text="🛍️ Browse All Shop", callback_data="nav_products", style="success"),
+            InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home"),
+        ],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def search_results_keyboard(matches: list):
+    """Displays matching live in-stock products with real brand logos + Search Again / Shop buttons."""
+    buttons = []
+    for p in matches[:40]:
+        in_stock = int(p.get("in_stock", 0))
+        price = float(p.get("price", 0.0))
+        is_api = p.get("fulfillment_type") == "API"
+        raw_name = str(p.get("name") or "").strip()
+        name_clean = _strip_button_prefix_emoji(raw_name)
+        icon_id = get_brand_custom_emoji_id(product_name=raw_name)
+        stock_str = "In stock" if (is_api and in_stock >= 999) else f"{in_stock} left"
+        label = f"{name_clean} · ${price:.2f} · {stock_str}"
+        buttons.append([
+            InlineKeyboardButton(
+                text=label,
+                callback_data=f"prod_{p['id']}",
+                style="success",
+                icon_custom_emoji_id=icon_id,
+            )
+        ])
+    buttons.append([
+        InlineKeyboardButton(text="🔍 Search Again", callback_data="nav_search", style="primary"),
+        InlineKeyboardButton(text="🛍️ Full Shop", callback_data="nav_products", style="primary"),
+    ])
+    buttons.append([
+        InlineKeyboardButton(text="🏠 Main Menu", callback_data="nav_home", style="danger"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=buttons)
 

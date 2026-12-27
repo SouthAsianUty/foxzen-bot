@@ -63,7 +63,8 @@ async def start_bot_service():
                 from aiogram.types import BotCommand, BotCommandScopeDefault
                 await bot.set_my_commands([
                     BotCommand(command="start", description="Open the home menu"),
-                    BotCommand(command="shop", description="Browse the shop"),
+                    BotCommand(command="shop", description="Browse live in-stock products"),
+                    BotCommand(command="search", description="Search products by name or brand"),
                     BotCommand(command="wallet", description="View your wallet & balance"),
                     BotCommand(command="orders", description="View your orders"),
                     BotCommand(command="channel", description="Join our reseller channel"),

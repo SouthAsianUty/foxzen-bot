@@ -54,6 +54,8 @@ from bot.keyboards import (
     products_keyboard,
     grouped_shop_keyboard,
     brand_plans_keyboard,
+    search_prompt_keyboard,
+    search_results_keyboard,
     group_products_by_brand,
     detect_product_brand,
     get_brand_custom_emoji_id,
@@ -82,6 +84,7 @@ class OrderState(StatesGroup):
     waiting_for_txid = State()
     waiting_for_deposit_txid = State()
     waiting_for_quantity = State()
+    waiting_for_search = State()
 
 BOT_USERNAME = "foxzen_bot"
 
@@ -1046,10 +1049,10 @@ async def handle_start(message: Message, state: FSMContext):
     await send_welcome_screen(message.bot, message.chat.id, user.id, bot_username)
 
 async def render_all_products_view(page: int = 0):
-    """Shows ALL active catalog products on 1 single page, grouped by brand with animated brand logos
-    (in-stock items in green/blue, temporarily sold-out items in red, test products always excluded).
+    """Shows ONLY live in-stock products on 1 clean page, grouped by brand with animated brand logos
+    (out-of-stock and supplier test products automatically hidden).
     """
-    products = await get_products(active_only=True, in_stock_only=False)
+    products = await get_products(active_only=True, in_stock_only=True)
     products = [
         p for p in products
         if "api orders test" not in str(p.get("name") or "").lower()
@@ -1059,23 +1062,181 @@ async def render_all_products_view(page: int = 0):
         try:
             from database import sync_all_active_providers_stock
             await sync_all_active_providers_stock()
-            products = await get_products(active_only=True, in_stock_only=False)
+            products = await get_products(active_only=True, in_stock_only=True)
+            products = [
+                p for p in products
+                if "api orders test" not in str(p.get("name") or "").lower()
+                and str(p.get("name") or "").strip().lower() not in ("api test", "test api order")
+            ]
         except Exception as e:
             logger.warning(f"On-demand shop sync failed: {e}")
 
     if not products:
         return (
             "🛍️ <b>Foxzen Digital Shop</b>\n\n"
-            "⚠️ Catalog is syncing right now — please check back in a moment!",
+            "⚠️ All products are temporarily out of stock — live inventory syncs every minute, please check back shortly!",
             back_to_home_keyboard()
         )
-    in_stock_cnt = sum(1 for p in products if int(p.get("in_stock", 0)) > 0)
     text = (
         "🛍️ <b>Foxzen Digital Shop</b>\n"
-        f"⚡ <b>{len(products)}</b> products (<b>{in_stock_cnt}</b> in stock) · <i>Instant Auto-Delivery</i>\n\n"
-        "👇 <i>Tap any brand to view all plans, or tap any product to buy instantly:</i>"
+        f"⚡ <b>{len(products)}</b> live products in stock · <i>Instant Auto-Delivery</i>\n\n"
+        "👇 <i>Tap <b>🔍 Search Products</b> or pick any brand/product below to buy instantly:</i>"
     )
     return text, grouped_shop_keyboard(products)
+
+
+async def run_bot_product_search(query: str):
+    """Smart live-stock search across product names, brands (incl. VPN/AI aliases), categories & descriptions."""
+    q_clean = (query or "").strip()
+    q_low = q_clean.lower()
+    tokens = [t for t in re.split(r"\s+", q_low) if t]
+
+    all_prods = await get_products(active_only=True, in_stock_only=True)
+    all_prods = [
+        p for p in all_prods
+        if "api orders test" not in str(p.get("name") or "").lower()
+        and str(p.get("name") or "").strip().lower() not in ("api test", "test api order")
+    ]
+
+    if not tokens:
+        return [], q_clean
+
+    from bot.keyboards import VPN_SUB_SLUGS
+    ai_slugs = {"chatgpt", "codex", "claude", "gemini", "grok", "muse", "perplexity", "midjourney", "cursor", "lovable", "kling", "heygen"}
+
+    scored = []
+    for p in all_prods:
+        name = str(p.get("name") or "")
+        name_l = name.lower()
+        desc_l = str(p.get("description") or "").lower()
+        cat_l = str(p.get("category_name") or "").lower()
+        slug, btitle = detect_product_brand(name)
+        slug_l = (slug or "").lower()
+        btitle_l = (btitle or "").lower()
+
+        extra_tags = []
+        if slug_l in VPN_SUB_SLUGS or slug_l == "vpn":
+            extra_tags.append("vpn")
+        if slug_l in ai_slugs:
+            extra_tags.append("ai")
+        if slug_l in ("chatgpt", "codex"):
+            extra_tags.extend(["gpt", "openai"])
+        if slug_l == "prime":
+            extra_tags.append("amazon")
+        if slug_l in ("office", "windows"):
+            extra_tags.extend(["microsoft", "ms", "365"])
+
+        haystack = f"{name_l} {slug_l} {btitle_l} {cat_l} {' '.join(extra_tags)} {desc_l}"
+        if not all(tok in haystack for tok in tokens):
+            continue
+
+        score = 0
+        if q_low in name_l:
+            score += 100
+        if name_l.startswith(q_low) or slug_l == q_low:
+            score += 50
+        if q_low in btitle_l or q_low in extra_tags:
+            score += 35
+        if q_low in cat_l:
+            score += 15
+        scored.append((score, float(p.get("price") or 0.0), p))
+
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    return [item[2] for item in scored], q_clean
+
+
+@router.message(Command("search"))
+async def cmd_search(message: Message, state: FSMContext):
+    await state.clear()
+    parts = (message.text or "").split(maxsplit=1)
+    if len(parts) > 1 and parts[1].strip():
+        matches, q_clean = await run_bot_product_search(parts[1].strip())
+        if not matches:
+            await message.answer(
+                f"🔍 <b>Search:</b> <code>{html.escape(q_clean)}</code>\n\n"
+                "❌ No live in-stock products matched your search.\n"
+                "Try another keyword or tap a popular brand below:",
+                reply_markup=search_prompt_keyboard(),
+            )
+            return
+        await message.answer(
+            f"🔍 <b>Search Results for</b> <code>{html.escape(q_clean)}</code>\n"
+            f"⚡ Found <b>{len(matches)}</b> live in-stock product(s) — tap any to view &amp; buy:",
+            reply_markup=search_results_keyboard(matches),
+        )
+        return
+
+    await state.set_state(OrderState.waiting_for_search)
+    await message.answer(
+        "🔍 <b>Search Foxzen Digital Shop</b>\n\n"
+        "Type any product or brand name below (e.g. <code>ChatGPT</code>, <code>CapCut</code>, <code>VPN</code>, <code>Claude</code>, <code>Spotify</code>, <code>Adobe</code>):\n\n"
+        "<i>Or tap a quick search button below (send /cancel to exit):</i>",
+        reply_markup=search_prompt_keyboard(),
+    )
+
+
+@router.callback_query(F.data == "nav_search")
+async def cb_nav_search(callback: CallbackQuery, state: FSMContext):
+    await state.set_state(OrderState.waiting_for_search)
+    text = (
+        "🔍 <b>Search Foxzen Digital Shop</b>\n\n"
+        "Type any product or brand name in this chat (e.g. <code>ChatGPT</code>, <code>CapCut</code>, <code>VPN</code>, <code>Claude</code>, <code>Spotify</code>, <code>Office</code>):\n\n"
+        "<i>Or tap a quick search chip below:</i>"
+    )
+    await send_or_edit_message(callback.message, text, reply_markup=search_prompt_keyboard())
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("qsearch_"))
+async def cb_quick_search(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
+    q = callback.data.replace("qsearch_", "", 1).strip()
+    matches, q_clean = await run_bot_product_search(q)
+    if not matches:
+        await send_or_edit_message(
+            callback.message,
+            f"🔍 <b>Search:</b> <code>{html.escape(q_clean)}</code>\n\n"
+            "❌ Currently out of stock — try another brand or check back shortly!",
+            reply_markup=search_prompt_keyboard(),
+        )
+        await callback.answer()
+        return
+    await send_or_edit_message(
+        callback.message,
+        f"🔍 <b>Search Results for</b> <code>{html.escape(q_clean)}</code>\n"
+        f"⚡ Found <b>{len(matches)}</b> live in-stock product(s) — tap any to view &amp; buy:",
+        reply_markup=search_results_keyboard(matches),
+    )
+    await callback.answer()
+
+
+@router.message(OrderState.waiting_for_search)
+async def handle_search_query_input(message: Message, state: FSMContext):
+    menu_buttons = [
+        "🛍️ SHOP", "💱 Wallet", "👛 Wallet", "😃 Profile",
+        "🎯 Referral Store", "🎧 Support", "❓ Help", "📦 My Orders", "📦 Orders"
+    ]
+    if not message.text or message.text.startswith("/") or message.text in menu_buttons:
+        await state.clear()
+        return
+
+    q_raw = message.text.strip()
+    await state.clear()
+    matches, q_clean = await run_bot_product_search(q_raw)
+    if not matches:
+        await state.set_state(OrderState.waiting_for_search)
+        await message.answer(
+            f"🔍 <b>No live in-stock matches for</b> <code>{html.escape(q_clean)}</code>\n\n"
+            "Try a shorter keyword (e.g. <code>gpt</code>, <code>vpn</code>, <code>capcut</code>, <code>spotify</code>) or pick a quick brand below:",
+            reply_markup=search_prompt_keyboard(),
+        )
+        return
+
+    await message.answer(
+        f"🔍 <b>Search Results for</b> <code>{html.escape(q_clean)}</code>\n"
+        f"⚡ Found <b>{len(matches)}</b> live in-stock product(s) — tap any to view &amp; buy:",
+        reply_markup=search_results_keyboard(matches),
+    )
 
 # --- Reply Keyboard Text & Command Triggers ---
 @router.message(Command("shop"))
@@ -1593,7 +1754,12 @@ async def cb_category_filter(callback: CallbackQuery):
 @router.callback_query(F.data.startswith("brand_"))
 async def cb_brand_plans(callback: CallbackQuery):
     slug = callback.data.replace("brand_", "").strip()
-    products = await get_products(active_only=True, in_stock_only=False)
+    products = await get_products(active_only=True, in_stock_only=True)
+    products = [
+        p for p in products
+        if "api orders test" not in str(p.get("name") or "").lower()
+        and str(p.get("name") or "").strip().lower() not in ("api test", "test api order")
+    ]
     _, _, brand_map = group_products_by_brand(products)
     grp = brand_map.get(slug)
     if not grp or not grp.get("items"):
@@ -1622,7 +1788,7 @@ async def cb_product_detail(callback: CallbackQuery):
     from bot.keyboards import VPN_SUB_SLUGS
     group_slug = "vpn" if slug in VPN_SUB_SLUGS else slug
     if group_slug:
-        all_prods = await get_products(active_only=True, in_stock_only=False)
+        all_prods = await get_products(active_only=True, in_stock_only=True)
         _, _, bmap = group_products_by_brand(all_prods)
         if group_slug in bmap:
             back_cb = f"brand_{group_slug}"
