@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import httpx
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, URLInputFile
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, FSInputFile, URLInputFile, BufferedInputFile
 from aiogram.filters import CommandStart, Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import StatesGroup, State
@@ -221,10 +221,112 @@ async def get_binance_qr_image():
         resolved = _resolve_local_upload(custom_qr)
         if resolved and (resolved.startswith("http://") or resolved.startswith("https://") or os.path.exists(resolved)):
             return resolved
-    default_qr = Path(__file__).resolve().parent.parent / "web" / "static" / "binance_qr.png"
-    if default_qr.exists():
-        return str(default_qr)
+    from config import BASE_DIR
+    for candidate in (
+        BASE_DIR / "web" / "static" / "binance_qr.png",
+        Path(__file__).resolve().parent.parent / "web" / "static" / "binance_qr.png",
+    ):
+        if candidate.exists():
+            return str(candidate)
     return None
+
+
+async def send_binance_qr_card(
+    callback: CallbackQuery,
+    caption: str,
+    reply_markup: InlineKeyboardMarkup,
+) -> bool:
+    """
+    Bulletproof Binance Pay QR photo sender.
+    1. Sends local QR bytes via BufferedInputFile (or custom URL if configured in Settings).
+    2. Fallback: raw Telegram Bot API multipart POST /sendPhoto via httpx (immune to aiogram quirks).
+    3. Fallback: public hosted URL ({SITE_URL}/static/binance_qr.png).
+    4. Never falls back to foxzen_banner.jpg; deletes old menu message only AFTER QR is delivered.
+    """
+    from config import SITE_URL
+    qr_ref = await get_binance_qr_image()
+    chat_id = callback.message.chat.id
+    bot = callback.bot
+    sent_ok = False
+
+    # Attempt 1: aiogram bot.send_photo with BufferedInputFile (or URL)
+    if qr_ref:
+        try:
+            if qr_ref.startswith("http://") or qr_ref.startswith("https://"):
+                await bot.send_photo(
+                    chat_id=chat_id,
+                    photo=qr_ref,
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    parse_mode="HTML",
+                )
+                sent_ok = True
+            elif os.path.exists(qr_ref):
+                with open(qr_ref, "rb") as f:
+                    qr_bytes = f.read()
+                await bot.send_photo(
+                    chat_id=chat_id,
+                    photo=BufferedInputFile(qr_bytes, filename="binance_qr.png"),
+                    caption=caption,
+                    reply_markup=reply_markup,
+                    parse_mode="HTML",
+                )
+                sent_ok = True
+        except Exception as e:
+            logger.warning(f"send_binance_qr_card Attempt 1 failed ({qr_ref}): {e}")
+
+    # Attempt 2: Direct Telegram Bot API multipart sendPhoto via httpx
+    if not sent_ok and qr_ref and os.path.exists(qr_ref):
+        try:
+            url = f"https://api.telegram.org/bot{bot.token}/sendPhoto"
+            rm_json = json.dumps(reply_markup.model_dump(exclude_none=True)) if reply_markup else None
+            form_data = {
+                "chat_id": str(chat_id),
+                "caption": caption,
+                "parse_mode": "HTML",
+            }
+            if rm_json:
+                form_data["reply_markup"] = rm_json
+            with open(qr_ref, "rb") as f:
+                qr_bytes = f.read()
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                r = await client.post(
+                    url,
+                    data=form_data,
+                    files={"photo": ("binance_qr.png", qr_bytes, "image/png")},
+                )
+                if r.status_code == 200 and r.json().get("ok"):
+                    sent_ok = True
+                else:
+                    logger.warning(f"send_binance_qr_card Attempt 2 HTTP {r.status_code}: {r.text[:200]}")
+        except Exception as e:
+            logger.warning(f"send_binance_qr_card Attempt 2 failed: {e}")
+
+    # Attempt 3: Public SITE_URL QR image
+    if not sent_ok:
+        try:
+            qr_public_url = f"{SITE_URL.rstrip('/')}/static/binance_qr.png"
+            await bot.send_photo(
+                chat_id=chat_id,
+                photo=qr_public_url,
+                caption=caption,
+                reply_markup=reply_markup,
+                parse_mode="HTML",
+            )
+            sent_ok = True
+        except Exception as e:
+            logger.warning(f"send_binance_qr_card Attempt 3 (URL) failed: {e}")
+
+    if sent_ok:
+        try:
+            await callback.message.delete()
+        except Exception:
+            pass
+        return True
+
+    # Final safe fallback: text message (never leaves user with nothing)
+    await send_or_edit_message(callback.message, caption, reply_markup=reply_markup)
+    return False
 
 async def get_welcome_banner():
     custom_banner = await get_setting("welcome_banner_url")
@@ -1168,11 +1270,7 @@ async def cb_wallet_deposit(callback: CallbackQuery, state: FSMContext):
         "👇 <i>Scan QR above or tap below to copy Binance ID / submit TxID:</i>"
     )
     try:
-        qr_img = await get_binance_qr_image()
-        if qr_img:
-            await send_photo_card(callback, qr_img, text, reply_markup=wallet_deposit_keyboard(pay_id))
-        else:
-            await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
+        await send_binance_qr_card(callback, text, reply_markup=wallet_deposit_keyboard(pay_id))
     except Exception as e:
         logger.error(f"cb_wallet_deposit error: {e}")
         await callback.message.answer(text, reply_markup=wallet_deposit_keyboard(pay_id))
@@ -1189,7 +1287,11 @@ async def cb_submit_deposit_tx(callback: CallbackQuery, state: FSMContext):
         "Please paste &amp; send your <b>Binance Pay Order ID / Transaction ID</b> below to verify &amp; credit your Foxzen Wallet automatically:\n\n"
         "<i>Send /cancel to cancel.</i>"
     )
-    await send_or_edit_message(callback.message, text)
+    # Keep QR photo visible above! Send the TxID input prompt as a clean message below it.
+    if callback.message.photo:
+        await callback.message.answer(text)
+    else:
+        await send_or_edit_message(callback.message, text)
     await callback.answer()
 
 
@@ -1962,11 +2064,7 @@ async def cb_backtoinvoice(callback: CallbackQuery):
         "3. Copy your <b>Binance Pay Order / Transaction ID</b> from the receipt.\n"
         "4. Paste that ID in <b>this chat</b> or tap <b>✅ Submit Binance TxID</b> for instant auto-delivery!"
     )
-    qr_img = await get_binance_qr_image()
-    if qr_img:
-        await send_photo_card(callback, qr_img, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
-    else:
-        await send_or_edit_message(callback.message, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    await send_binance_qr_card(callback, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
     await callback.answer()
 
 # --- Buy Flow (Binance Pay) ---
@@ -2017,11 +2115,7 @@ async def cb_buy_product(callback: CallbackQuery, state: FSMContext):
         "4. Paste that ID in <b>this chat</b> or tap <b>✅ Submit Binance TxID</b> for instant auto-delivery!"
     )
 
-    qr_img = await get_binance_qr_image()
-    if qr_img:
-        await send_photo_card(callback, qr_img, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
-    else:
-        await send_or_edit_message(callback.message, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    await send_binance_qr_card(callback, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
     await callback.answer()
 
 # --- Cancel Order ---
@@ -2069,7 +2163,11 @@ async def cb_submit_tx(callback: CallbackQuery, state: FSMContext):
         f"Please send your <b>Binance Order ID / Transaction ID</b> (e.g. <code>2389102938</code>) below in reply to this message:\n\n"
         f"<i>To cancel, send /cancel.</i>"
     )
-    await send_or_edit_message(callback.message, prompt)
+    # Keep QR photo visible above! Send TxID prompt cleanly below it.
+    if callback.message.photo:
+        await callback.message.answer(prompt)
+    else:
+        await send_or_edit_message(callback.message, prompt)
     await callback.answer()
 
 @router.message(Command("cancel"))
