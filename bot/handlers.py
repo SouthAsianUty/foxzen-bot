@@ -1102,7 +1102,8 @@ async def cb_home(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
 
 @router.callback_query(F.data == "nav_products")
-async def cb_products(callback: CallbackQuery):
+async def cb_products(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     text, kb = await render_all_products_view(page=0)
     await send_or_edit_message(callback.message, text, reply_markup=kb)
     await callback.answer()
@@ -1128,7 +1129,8 @@ async def cb_categories(callback: CallbackQuery):
     await callback.answer()
 
 @router.callback_query(F.data == "nav_wallet")
-async def cb_wallet(callback: CallbackQuery):
+async def cb_wallet(callback: CallbackQuery, state: FSMContext):
+    await state.clear()
     profile = await get_user_profile(callback.from_user.id)
     text = (
         "💱 <b>My Wallet & Balance</b>\n\n"
@@ -1141,29 +1143,35 @@ async def cb_wallet(callback: CallbackQuery):
     await callback.answer()
 
 @router.callback_query(F.data == "wallet_deposit")
-async def cb_wallet_deposit(callback: CallbackQuery):
-    pay_id = await get_setting("binance_pay_id", "717053382")
+async def cb_wallet_deposit(callback: CallbackQuery, state: FSMContext):
+    pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+    # Immediately listen for Deposit TxID so user can paste it right away OR tap Submit Deposit TxID
+    await state.set_state(OrderState.waiting_for_deposit_txid)
     text = (
         "💳 <b>Deposit Funds via Binance Pay (Instant Auto-Credit)</b>\n\n"
         "1. Open Binance ➔ <b>Binance Pay</b> (send USDT).\n"
         "2. Send any USDT amount to our Binance Pay ID / UID:\n"
-        f"   👉 <code>{pay_id}</code> (Name: <b>User-c034c</b>)\n"
+        f"   👉 <code>{html.escape(pay_id)}</code>\n"
         "3. Copy the full <b>Binance Pay Order ID / Transaction ID</b> from your receipt.\n"
-        "4. Tap <b>✅ Submit Deposit TxID</b> below — your exact USDT amount is verified &amp; credited to your Foxzen Wallet automatically!\n\n"
-        "👇 <i>Tap the button below to copy Binance ID or submit your TxID:</i>"
+        "4. Paste your TxID directly in this chat (or tap <b>✅ Submit Deposit TxID</b>) — your exact USDT amount is verified &amp; credited to your Foxzen Wallet automatically!\n\n"
+        "👇 <i>Tap below to copy Binance ID or submit your TxID:</i>"
     )
-    await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
+    try:
+        await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
+    except Exception as e:
+        logger.error(f"cb_wallet_deposit error: {e}")
+        await callback.message.answer(text, reply_markup=wallet_keyboard())
     await callback.answer()
 
 
 @router.callback_query(F.data == "submit_deposit_tx")
 async def cb_submit_deposit_tx(callback: CallbackQuery, state: FSMContext):
-    pay_id = await get_setting("binance_pay_id", "717053382")
+    pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
     await state.set_state(OrderState.waiting_for_deposit_txid)
     text = (
         "💳 <b>Submit Binance Pay Deposit TxID</b>\n\n"
-        f"Binance Pay ID: <code>{pay_id}</code>\n\n"
-        "Please send your <b>Binance Pay Order ID / Transaction ID</b> below to verify &amp; credit your Foxzen Wallet automatically:\n\n"
+        f"Binance Pay ID: <code>{html.escape(pay_id)}</code>\n\n"
+        "Please paste &amp; send your <b>Binance Pay Order ID / Transaction ID</b> below to verify &amp; credit your Foxzen Wallet automatically:\n\n"
         "<i>Send /cancel to cancel.</i>"
     )
     await send_or_edit_message(callback.message, text)
@@ -1172,7 +1180,11 @@ async def cb_submit_deposit_tx(callback: CallbackQuery, state: FSMContext):
 
 @router.message(OrderState.waiting_for_deposit_txid)
 async def handle_deposit_txid_input(message: Message, state: FSMContext):
-    if not message.text or message.text.startswith("/"):
+    menu_buttons = [
+        "🛍️ SHOP", "💱 Wallet", "👛 Wallet", "😃 Profile",
+        "🎯 Referral Store", "🎧 Support", "❓ Help", "📦 My Orders", "📦 Orders"
+    ]
+    if not message.text or message.text.startswith("/") or message.text in menu_buttons:
         await state.clear()
         return
 

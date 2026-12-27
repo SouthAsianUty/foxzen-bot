@@ -710,6 +710,7 @@ def custom_quantity_keyboard(product_id: int):
 
 def order_actions_keyboard(order_id: str, pay_id: str = "717053382"):
     """Keyboard matching user screenshot with 1-tap Copy Binance ID button and Wallet Pay option"""
+    safe_pay_id = str(pay_id or "").strip() or "717053382"
     buttons = [
         [
             InlineKeyboardButton(
@@ -721,7 +722,7 @@ def order_actions_keyboard(order_id: str, pay_id: str = "717053382"):
         [
             InlineKeyboardButton(
                 text="📋 Copy Binance ID",
-                copy_text=CopyTextButton(text=str(pay_id))
+                copy_text=CopyTextButton(text=safe_pay_id)
             )
         ],
         [
@@ -935,11 +936,12 @@ def delivery_success_keyboard(order_id: str, credentials: str = None, instructio
 
 def wallet_deposit_keyboard(pay_id: str = "717053382"):
     """Keyboard for wallet deposit screen with Copy Binance ID + Instant TxID Auto-Credit"""
+    safe_pay_id = str(pay_id or "").strip() or "717053382"
     buttons = [
         [
             InlineKeyboardButton(
                 text="📋 Copy Binance ID",
-                copy_text=CopyTextButton(text=str(pay_id))
+                copy_text=CopyTextButton(text=safe_pay_id)
             )
         ],
         [
@@ -999,8 +1001,9 @@ def single_order_view_keyboard(
     if status == "COMPLETED" and credentials:
         buttons.extend(_build_copy_rows(order_id, credentials=credentials, instructions=instructions))
     elif status == "PENDING_PAYMENT":
+        safe_pay_id = str(pay_id or "").strip() or "717053382"
         buttons.append([
-            InlineKeyboardButton(text="📋 Copy Binance ID", copy_text=CopyTextButton(text=str(pay_id)))
+            InlineKeyboardButton(text="📋 Copy Binance ID", copy_text=CopyTextButton(text=safe_pay_id))
         ])
         buttons.append([
             InlineKeyboardButton(text="✅ Submit Binance TxID", callback_data=f"submittx_{order_id}", style="success"),

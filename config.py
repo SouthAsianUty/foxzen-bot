@@ -13,7 +13,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "8444936570:AAHPhqLVDQuhTYohxasvJoXHLBguMrEGe
 ADMIN_BOT_TOKEN = os.getenv("ADMIN_BOT_TOKEN", "9088050558:AAEpzubiyrQWFUMOGiHGc1iJD1JqdV21G5A").strip()
 ADMIN_TELEGRAM_ID = os.getenv("ADMIN_TELEGRAM_ID", "6443134339").strip()
 
-BINANCE_PAY_ID = os.getenv("BINANCE_PAY_ID", "").strip()
+BINANCE_PAY_ID = os.getenv("BINANCE_PAY_ID", "717053382").strip() or "717053382"
 BINANCE_API_KEY = os.getenv("BINANCE_API_KEY", "").strip()
 BINANCE_API_SECRET = os.getenv("BINANCE_API_SECRET", "").strip()
 

@@ -1856,7 +1856,9 @@ async def get_setting(key: str, default: str = "") -> str:
     async with get_db() as db:
         cursor = await db.execute("SELECT value FROM settings WHERE key = ?", (key,))
         row = await cursor.fetchone()
-        return row[0] if row else default
+        if row and row[0] is not None and str(row[0]).strip() != "":
+            return row[0]
+        return default
 
 async def get_all_settings() -> dict:
     async with get_db() as db:
