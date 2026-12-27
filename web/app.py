@@ -373,6 +373,7 @@ async def public_storefront_checkout_page(request: Request, product_id: int, qty
     safe_qty = max(1, min(max_q, int(qty or 1)))
     total_amount = round(match["price"] * safe_qty, 2)
     binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+    binance_qr_url = (await get_setting("qr_code_url", "") or "").strip() or "/static/binance_qr.png"
 
     return templates.TemplateResponse(request=request, name="store_checkout.html", context={
         "store_page": "checkout",
@@ -380,6 +381,7 @@ async def public_storefront_checkout_page(request: Request, product_id: int, qty
         "qty": safe_qty,
         "total_amount": total_amount,
         "binance_pay_id": binance_pay_id,
+        "binance_qr_url": binance_qr_url,
         "error_msg": error,
         "delivered": None,
         "pending_order": None,
@@ -405,6 +407,7 @@ async def public_storefront_wallet_checkout(request: Request, product_id: int, q
     safe_qty = max(1, min(max_q, int(qty or 1)))
     total_amount = round(match["price"] * safe_qty, 2)
     binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+    binance_qr_url = (await get_setting("qr_code_url", "") or "").strip() or "/static/binance_qr.png"
 
     res = await create_and_pay_wallet_order(user["telegram_id"], product_id, quantity=safe_qty)
     if not res.get("success"):
@@ -419,6 +422,7 @@ async def public_storefront_wallet_checkout(request: Request, product_id: int, q
             "qty": safe_qty,
             "total_amount": total_amount,
             "binance_pay_id": binance_pay_id,
+            "binance_qr_url": binance_qr_url,
             "error_msg": err,
             "delivered": None,
             "pending_order": None,
@@ -499,6 +503,7 @@ async def public_storefront_checkout_submit(
     safe_qty = max(1, min(max_q, int(qty or 1)))
     total_amount = round(match["price"] * safe_qty, 2)
     binance_pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
+    binance_qr_url = (await get_setting("qr_code_url", "") or "").strip() or "/static/binance_qr.png"
     clean_tx = binance_tx_id.strip()
 
     def _render(error_msg=None, delivered=None, pending_order=None):
@@ -508,6 +513,7 @@ async def public_storefront_checkout_submit(
             "qty": safe_qty,
             "total_amount": total_amount,
             "binance_pay_id": binance_pay_id,
+            "binance_qr_url": binance_qr_url,
             "error_msg": error_msg,
             "delivered": delivered,
             "pending_order": pending_order,

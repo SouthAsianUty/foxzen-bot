@@ -214,6 +214,18 @@ async def send_or_edit_message(message: Message, text: str, reply_markup: Inline
             pass
         return await message.answer(text, reply_markup=reply_markup, parse_mode=parse_mode)
 
+async def get_binance_qr_image():
+    """Returns custom Binance QR image from settings if configured, else default web/static/binance_qr.png."""
+    custom_qr = (await get_setting("qr_code_url", "") or "").strip()
+    if custom_qr:
+        resolved = _resolve_local_upload(custom_qr)
+        if resolved and (resolved.startswith("http://") or resolved.startswith("https://") or os.path.exists(resolved)):
+            return resolved
+    default_qr = Path(__file__).resolve().parent.parent / "web" / "static" / "binance_qr.png"
+    if default_qr.exists():
+        return str(default_qr)
+    return None
+
 async def get_welcome_banner():
     custom_banner = await get_setting("welcome_banner_url")
     if custom_banner and custom_banner.strip():
@@ -1149,18 +1161,21 @@ async def cb_wallet_deposit(callback: CallbackQuery, state: FSMContext):
     await state.set_state(OrderState.waiting_for_deposit_txid)
     text = (
         "💳 <b>Deposit Funds via Binance Pay (Instant Auto-Credit)</b>\n\n"
-        "1. Open Binance ➔ <b>Binance Pay</b> (send USDT).\n"
-        "2. Send any USDT amount to our Binance Pay ID / UID:\n"
-        f"   👉 <code>{html.escape(pay_id)}</code>\n"
+        "1. Open Binance ➔ <b>Binance Pay</b> and scan the <b>QR code above</b> (or use Pay ID below).\n"
+        f"2. Binance Pay ID / UID: <code>{html.escape(pay_id)}</code> (Send <b>USDT</b>)\n"
         "3. Copy the full <b>Binance Pay Order ID / Transaction ID</b> from your receipt.\n"
-        "4. Paste your TxID directly in this chat (or tap <b>✅ Submit Deposit TxID</b>) — your exact USDT amount is verified &amp; credited to your Foxzen Wallet automatically!\n\n"
-        "👇 <i>Tap below to copy Binance ID or submit your TxID:</i>"
+        "4. Paste your TxID directly in this chat (or tap <b>✅ Submit Deposit TxID</b>) — your exact USDT amount is verified &amp; credited automatically!\n\n"
+        "👇 <i>Scan QR above or tap below to copy Binance ID / submit TxID:</i>"
     )
     try:
-        await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
+        qr_img = await get_binance_qr_image()
+        if qr_img:
+            await send_photo_card(callback, qr_img, text, reply_markup=wallet_deposit_keyboard(pay_id))
+        else:
+            await send_or_edit_message(callback.message, text, reply_markup=wallet_deposit_keyboard(pay_id))
     except Exception as e:
         logger.error(f"cb_wallet_deposit error: {e}")
-        await callback.message.answer(text, reply_markup=wallet_keyboard())
+        await callback.message.answer(text, reply_markup=wallet_deposit_keyboard(pay_id))
     await callback.answer()
 
 
@@ -1848,7 +1863,7 @@ async def cb_paywallet_order(callback: CallbackQuery):
             f"📉 <b>Shortfall:</b> <code>${order['amount'] - balance:.2f}</code> USDT\n\n"
             "💡 <i>You can top up your wallet via Binance Pay, or continue with direct Binance Pay transfer.</i>"
         )
-        await callback.message.edit_text(text, reply_markup=insufficient_wallet_keyboard(order_id=order_id))
+        await send_or_edit_message(callback.message, text, reply_markup=insufficient_wallet_keyboard(order_id=order_id))
         await callback.answer()
         return
 
@@ -1860,7 +1875,7 @@ async def cb_paywallet_order(callback: CallbackQuery):
         f"🪙 <b>Balance After Payment:</b> <code>${balance - order['amount']:.2f}</code> USDT\n\n"
         "⚡ <i>Tap confirm to pay and receive credentials instantly:</i>"
     )
-    await callback.message.edit_text(text, reply_markup=confirm_wallet_payorder_keyboard(order_id, order["amount"]))
+    await send_or_edit_message(callback.message, text, reply_markup=confirm_wallet_payorder_keyboard(order_id, order["amount"]))
     await callback.answer()
 
 @router.callback_query(F.data.startswith("confirm_payorder_"))
@@ -1933,25 +1948,25 @@ async def cb_backtoinvoice(callback: CallbackQuery):
     if not order:
         await callback.answer("Order not found.", show_alert=True)
         return
-    pay_id = await get_setting("binance_pay_id", "717053382")
+    pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
     qty = int(order.get("quantity") or 1)
     qty_line = f"🔢 <b>Quantity:</b> <code>{qty}x</code>\n" if qty > 1 else ""
     invoice_text = (
-        f"🛍️ <b>Order Created: #{order_id}</b>\n\n"
-        f"📦 <b>Item:</b> {order['product_name']}\n"
+        f"🛍️ <b>Order Invoice: #{order_id}</b>\n\n"
+        f"📦 <b>Item:</b> {html.escape(str(order['product_name']))}\n"
         f"{qty_line}"
-        f"💵 <b>Total Amount:</b> <code>{order['amount']}</code> USDT\n"
-        f"🆔 <b>Binance Pay ID:</b> <code>{pay_id}</code>\n"
-        f"👤 <b>Payee Name:</b> <b>User-c034c</b>\n\n"
-        "1. Choose <b>Binance Pay</b>, not an on-chain withdrawal.\n"
-        f"2. Use the recipient shown on the invoice or tap <b>Copy Binance ID</b> to send <b>{order['amount']} USDT</b>.\n"
-        f"3. In Payment Remark / Note, write: <code>{order_id}</code>\n"
-        "4. Open your payment receipt and copy the <b>full Pay Transaction/Order ID</b> (not recipient ID/UID).\n"
-        "5. Paste that full ID in <b>this chat</b> within <b>30 minutes</b> of paying.\n\n"
-        "⏱️ Only a payment made in the <b>30 minutes before</b> you paste its Order ID is accepted.\n"
-        "⏳ <i>Invoice expires in 30 minutes — paste your Order ID before then.</i>"
+        f"💵 <b>Total Amount:</b> <code>{float(order['amount']):.2f}</code> USDT\n"
+        f"🆔 <b>Binance Pay ID:</b> <code>{html.escape(pay_id)}</code>\n\n"
+        "1. Open <b>Binance Pay</b> and scan the <b>QR code above</b> (or tap <b>Copy Binance ID</b>).\n"
+        f"2. Send <b>{float(order['amount']):.2f} USDT</b> (Remark: <code>{order_id}</code>).\n"
+        "3. Copy your <b>Binance Pay Order / Transaction ID</b> from the receipt.\n"
+        "4. Paste that ID in <b>this chat</b> or tap <b>✅ Submit Binance TxID</b> for instant auto-delivery!"
     )
-    await callback.message.edit_text(invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    qr_img = await get_binance_qr_image()
+    if qr_img:
+        await send_photo_card(callback, qr_img, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    else:
+        await send_or_edit_message(callback.message, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
     await callback.answer()
 
 # --- Buy Flow (Binance Pay) ---
@@ -1974,7 +1989,7 @@ async def cb_buy_product(callback: CallbackQuery, state: FSMContext):
     
     unit_price = float(p["price"])
     total_amount = round(unit_price * qty, 2)
-    pay_id = await get_setting("binance_pay_id", "717053382")
+    pay_id = (await get_setting("binance_pay_id", "717053382") or "717053382").strip()
     
     # Silently clear any uncompleted checkout attempt so customer is never blocked
     await cancel_unpaid_orders_for_user(callback.from_user.id)
@@ -1992,21 +2007,21 @@ async def cb_buy_product(callback: CallbackQuery, state: FSMContext):
     
     invoice_text = (
         f"🛍️ <b>Order Created: #{order_id}</b>\n\n"
-        f"📦 <b>Item:</b> {p['name']}\n"
+        f"📦 <b>Item:</b> {html.escape(str(p['name']))}\n"
         f"🔢 <b>Quantity:</b> <code>{qty}x</code>\n"
         f"💵 <b>Total Amount:</b> <code>{total_amount:.2f}</code> USDT\n"
-        f"🆔 <b>Binance Pay ID:</b> <code>{pay_id}</code>\n"
-        f"👤 <b>Payee Name:</b> <b>User-c034c</b>\n\n"
-        "1. Choose <b>Binance Pay</b>, not an on-chain withdrawal.\n"
-        f"2. Use the recipient shown on the invoice or tap <b>Copy Binance ID</b> to send <b>{total_amount:.2f} USDT</b>.\n"
-        f"3. In Payment Remark / Note, write: <code>{order_id}</code>\n"
-        "4. Open your payment receipt and copy the <b>full Pay Transaction/Order ID</b> (not recipient ID/UID).\n"
-        "5. Paste that full ID in <b>this chat</b> within <b>30 minutes</b> of paying.\n\n"
-        "⏱️ Only a payment made in the <b>30 minutes before</b> you paste its Order ID is accepted.\n"
-        "⏳ <i>Invoice expires in 30 minutes — paste your Order ID before then.</i>"
+        f"🆔 <b>Binance Pay ID:</b> <code>{html.escape(pay_id)}</code>\n\n"
+        "1. Open <b>Binance Pay</b> and scan the <b>QR code above</b> (or tap <b>Copy Binance ID</b>).\n"
+        f"2. Send <b>{total_amount:.2f} USDT</b> (Remark: <code>{order_id}</code>).\n"
+        "3. Copy your <b>Binance Pay Order / Transaction ID</b> from the receipt.\n"
+        "4. Paste that ID in <b>this chat</b> or tap <b>✅ Submit Binance TxID</b> for instant auto-delivery!"
     )
 
-    await callback.message.edit_text(invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    qr_img = await get_binance_qr_image()
+    if qr_img:
+        await send_photo_card(callback, qr_img, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
+    else:
+        await send_or_edit_message(callback.message, invoice_text, reply_markup=order_actions_keyboard(order_id, pay_id))
     await callback.answer()
 
 # --- Cancel Order ---
@@ -2024,7 +2039,8 @@ async def cb_cancel_order(callback: CallbackQuery, state: FSMContext):
         return
     
     await cancel_order(order_id, reason="Cancelled by user")
-    await callback.message.edit_text(
+    await send_or_edit_message(
+        callback.message,
         f"❌ Order <b>#{order_id}</b> has been cancelled.\n\nFeel free to explore our other products!",
         reply_markup=back_to_home_keyboard()
     )
@@ -2049,11 +2065,11 @@ async def cb_submit_tx(callback: CallbackQuery, state: FSMContext):
     prompt = (
         f"📝 <b>Submit Binance Pay Transaction ID</b>\n\n"
         f"Order: <b>#{order_id}</b>\n"
-        f"Amount: <b>${order['amount']} USDT</b>\n\n"
+        f"Amount: <b>${float(order['amount']):.2f} USDT</b>\n\n"
         f"Please send your <b>Binance Order ID / Transaction ID</b> (e.g. <code>2389102938</code>) below in reply to this message:\n\n"
-        f"<i>To cancel, send /cancel or click below.</i>"
+        f"<i>To cancel, send /cancel.</i>"
     )
-    await callback.message.edit_text(prompt)
+    await send_or_edit_message(callback.message, prompt)
     await callback.answer()
 
 @router.message(Command("cancel"))

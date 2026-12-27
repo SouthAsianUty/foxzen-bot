@@ -173,20 +173,32 @@
                     </div>
                 </div>
 
-                <div class="p-4 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-2 text-xs">
-                    <div class="flex items-center justify-between gap-2">
-                        <span class="text-slate-600 font-medium">Binance Pay ID:</span>
-                        <div class="flex items-center gap-2">
-                            <span id="binancePayIdVal" class="mono font-extrabold text-sm text-[#0F172A]">{{ binance_pay_id }}</span>
-                            <button type="button" onclick="copyTextValue('binancePayIdVal', this)"
-                                class="px-2.5 py-1 rounded-full bg-white border border-amber-300 text-amber-800 font-bold text-[11px] hover:bg-amber-100 transition">
-                                Copy ID
-                            </button>
-                        </div>
+                <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 flex flex-col sm:flex-row items-center gap-4 text-xs">
+                    <!-- Scannable Binance Pay QR Code -->
+                    <div class="shrink-0 bg-white p-2 rounded-2xl border border-amber-200 shadow-sm text-center">
+                        <img src="{{ binance_qr_url or '/static/binance_qr.png' }}" alt="Binance Pay QR Code"
+                             class="w-36 h-36 sm:w-32 sm:h-32 object-contain rounded-xl mx-auto">
+                        <span class="block mt-1 text-[10px] font-bold text-amber-800 uppercase tracking-wider">Scan in Binance App</span>
                     </div>
-                    <div class="flex items-center justify-between">
-                        <span class="text-slate-600 font-medium">Exact Amount to Send:</span>
-                        <span class="mono font-extrabold text-sm text-emerald-700">${{ "%.2f"|format(total_amount) }} USDT</span>
+
+                    <div class="flex-1 w-full space-y-2.5">
+                        <div class="flex items-center justify-between gap-2 pb-2 border-b border-amber-200/60">
+                            <span class="text-slate-600 font-medium">Binance Pay ID:</span>
+                            <div class="flex items-center gap-2">
+                                <span id="binancePayIdVal" class="mono font-extrabold text-sm text-[#0F172A]">{{ binance_pay_id }}</span>
+                                <button type="button" onclick="copyTextValue('binancePayIdVal', this)"
+                                    class="px-2.5 py-1 rounded-full bg-white border border-amber-300 text-amber-800 font-bold text-[11px] hover:bg-amber-100 transition">
+                                    Copy ID
+                                </button>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between">
+                            <span class="text-slate-600 font-medium">Exact Amount to Send:</span>
+                            <span class="mono font-extrabold text-sm text-emerald-700">${{ "%.2f"|format(total_amount) }} USDT</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 leading-relaxed pt-1">
+                            Scan the QR code in Binance Pay or copy the Pay ID above, send <strong>${{ "%.2f"|format(total_amount) }} USDT</strong>, then paste your Binance Pay Order / TxID below for instant auto-delivery.
+                        </p>
                     </div>
                 </div>
 
